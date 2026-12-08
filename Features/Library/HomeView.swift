@@ -369,6 +369,7 @@ struct HomeMainContent: View {
     @State private var librarySortOption: LibrarySortOption = .addedAt
     @State private var currentDirectoryPath = ""
     @State private var refreshNonce = 0
+    @State private var recommendationsVM = HomeRecommendationsViewModel()
 
     /// 根据选中的书库类型决定内容筛选
     private var selectedLibraryType: String? {
@@ -387,6 +388,24 @@ struct HomeMainContent: View {
                     items: continueReadingVM.items,
                     errorMessage: continueReadingVM.errorMessage
                 )
+
+                if !api.isOfflineMode,
+                   (api.activeTagFilter?.isEmpty ?? true),
+                   currentDirectoryPath.isEmpty,
+                   !recommendationsVM.items.isEmpty {
+                    HomeRecommendationsSection(
+                        items: recommendationsVM.items,
+                        isShuffling: recommendationsVM.isShuffling,
+                        onShuffle: {
+                            Task {
+                                await recommendationsVM.load(
+                                    contentType: selectedLibraryType,
+                                    shuffle: true
+                                )
+                            }
+                        }
+                    )
+                }
 
                 HomeLibraryControlBar(
                     viewMode: $viewMode,
@@ -422,6 +441,16 @@ struct HomeMainContent: View {
             .contentMargins(.bottom, 104, for: .scrollContent)
             .onChange(of: api.selectedLibraryId) { _, _ in
                 currentDirectoryPath = ""
+            }
+            .task(id: HomeRecommendationsLoadID(
+                selectedLibraryId: api.selectedLibraryId,
+                contentType: selectedLibraryType,
+                isOffline: api.isOfflineMode,
+                isLoggedIn: api.isLoggedIn,
+                networkRecovered: api.networkRecovered,
+                refreshNonce: refreshNonce
+            )) {
+                await recommendationsVM.load(contentType: selectedLibraryType)
             }
 
             if api.isOfflineMode {
@@ -1455,5 +1484,164 @@ final class ContinueReadingViewModel {
             items = allDownloaded
             errorMessage = nil
         }
+    }
+}
+
+// MARK: - 首页猜你喜欢
+
+private struct HomeRecommendationsLoadID: Hashable {
+    let selectedLibraryId: String?
+    let contentType: String?
+    let isOffline: Bool
+    let isLoggedIn: Bool
+    let networkRecovered: Bool
+    let refreshNonce: Int
+}
+
+@MainActor
+@Observable
+final class HomeRecommendationsViewModel {
+    var items: [ComicRecommendationItem] = []
+    var isLoading = false
+    var isShuffling = false
+    private var loadVersion = 0
+
+    func load(contentType: String?, shuffle: Bool = false) async {
+        loadVersion += 1
+        let version = loadVersion
+
+        guard !APIClient.shared.isOfflineMode,
+              APIClient.shared.isNetworkReachable,
+              APIClient.shared.isLoggedIn else {
+            items = []
+            isLoading = false
+            isShuffling = false
+            return
+        }
+
+        if shuffle {
+            isShuffling = true
+        } else {
+            isLoading = true
+        }
+        defer {
+            if version == loadVersion {
+                isLoading = false
+                isShuffling = false
+            }
+        }
+
+        do {
+            let fetched = try await APIClient.shared.fetchRecommendations(
+                limit: 12,
+                excludeRead: false,
+                contentType: contentType,
+                shuffle: shuffle
+            )
+            guard !Task.isCancelled, version == loadVersion else { return }
+            items = fetched
+        } catch {
+            guard !Task.isCancelled,
+                  (error as? URLError)?.code != .cancelled,
+                  version == loadVersion else {
+                return
+            }
+            if !shuffle {
+                items = []
+            }
+        }
+    }
+}
+
+private struct HomeRecommendationsSection: View {
+    let items: [ComicRecommendationItem]
+    let isShuffling: Bool
+    let onShuffle: () -> Void
+    @Environment(APIClient.self) private var api
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkles")
+                        .foregroundStyle(.tint)
+                    Text("猜你喜欢")
+                        .font(.title3.weight(.bold))
+                }
+
+                Spacer()
+
+                Button(action: onShuffle) {
+                    HStack(spacing: 4) {
+                        if isShuffling {
+                            ProgressView()
+                                .controlSize(.mini)
+                        } else {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.caption)
+                        }
+                        Text("换一批")
+                            .font(.caption.weight(.medium))
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(isShuffling)
+                .accessibilityLabel("换一批推荐")
+            }
+            .padding(.horizontal, 16)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 12) {
+                    ForEach(items) { item in
+                        NavigationLink(
+                            value: ComicDetailRoute(preview: ComicDetailPreview(recommendation: item))
+                        ) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                AuthenticatedImage(
+                                    serverURL: api.serverURL,
+                                    comicId: item.id,
+                                    thumbnail: true
+                                )
+                                .aspectRatio(3 / 4, contentMode: .fill)
+                                .frame(width: 110, height: 148)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                .overlay(alignment: .topLeading) {
+                                    Text(item.isNovel ? "小说" : "漫画")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 2)
+                                        .background(item.isNovel ? Color.blue.opacity(0.88) : Color.green.opacity(0.88))
+                                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                                        .padding(5)
+                                }
+                                .bookCoverSource(id: "comic-\(item.id)")
+
+                                Text(item.title)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+
+                                if let reason = item.displayReason {
+                                    Text(reason)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .frame(width: 110, alignment: .topLeading)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+        .padding(.bottom, 16)
     }
 }

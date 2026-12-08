@@ -527,6 +527,9 @@ final class LibraryViewModel {
     /// 当前加载任务版本号，旧任务完成时忽略（避免离线切换时旧请求挂起覆盖状态）
     private var loadVersion: Int = 0
     private var directoryLoadVersion: Int = 0
+    private var nextCursor: String?
+    private var loadedComicIds: Set<String> = []
+    private let defaultPageSize = 40
     @ObservationIgnored private var loadMoreTask: Task<Void, Never>?
 
     func setModelContext(_ context: ModelContext) {
@@ -600,38 +603,83 @@ final class LibraryViewModel {
 
     private func loadComics(refresh: Bool = false, version: Int) async -> Bool {
         guard version == loadVersion else { return false }
-        if refresh { currentPage = 1 }
+        if refresh {
+            currentPage = 1
+            nextCursor = nil
+        }
         let useSeriesView = contentType != "novel"
-        if useSeriesView { currentPage = 1 }
 
         // 离线模式或网络不可达：直接从缓存加载已下载漫画与目录作品（不等 API 超时）
         if APIClient.shared.isOfflineMode || !APIClient.shared.isNetworkReachable {
             await applyOfflineShelfFromCache(version: version)
+            nextCursor = nil
             hasMore = false
             return true
         }
 
         do {
             let trimmedDir = directoryPath.trimmingCharacters(in: .whitespacesAndNewlines)
-            let resp = try await api.fetchComics(
-                page: currentPage,
-                pageSize: useSeriesView ? 0 : 20,
-                sortBy: sortBy,
-                sortOrder: sortOrder,
-                contentType: contentType,
-                tag: tag,
-                excludeGrouped: trimmedDir.isEmpty ? true : nil,
-                libraryId: libraryId,
-                directoryPath: trimmedDir.isEmpty ? nil : trimmedDir,
-                seriesView: useSeriesView
-            )
-            guard !Task.isCancelled, version == loadVersion else { return false }
-            if refresh || currentPage == 1 {
-                comics = resp.comics
-            } else {
-                comics.append(contentsOf: resp.comics)
+            let isFirstPage = refresh || currentPage == 1
+            let requestCursor = isFirstPage ? nil : nextCursor
+            var usedCursor = requestCursor != nil
+
+            let resp: ComicListResponse
+            do {
+                resp = try await api.fetchComics(
+                    page: currentPage,
+                    pageSize: defaultPageSize,
+                    sortBy: sortBy,
+                    sortOrder: sortOrder,
+                    contentType: contentType,
+                    tag: tag,
+                    excludeGrouped: trimmedDir.isEmpty ? true : nil,
+                    libraryId: libraryId,
+                    directoryPath: trimmedDir.isEmpty ? nil : trimmedDir,
+                    seriesView: useSeriesView,
+                    cursor: requestCursor
+                )
+            } catch APIError.serverError(400, _) where requestCursor != nil {
+                // 游标因排序或服务端状态失效时，降级回页码分页重试一次
+                usedCursor = false
+                nextCursor = nil
+                resp = try await api.fetchComics(
+                    page: currentPage,
+                    pageSize: defaultPageSize,
+                    sortBy: sortBy,
+                    sortOrder: sortOrder,
+                    contentType: contentType,
+                    tag: tag,
+                    excludeGrouped: trimmedDir.isEmpty ? true : nil,
+                    libraryId: libraryId,
+                    directoryPath: trimmedDir.isEmpty ? nil : trimmedDir,
+                    seriesView: useSeriesView,
+                    cursor: nil
+                )
             }
-            hasMore = useSeriesView ? false : currentPage < resp.totalPages
+
+            guard !Task.isCancelled, version == loadVersion else { return false }
+            if isFirstPage {
+                var seen = Set<String>()
+                comics = resp.comics.filter { seen.insert($0.id).inserted }
+                loadedComicIds = seen
+            } else {
+                let appended = resp.comics.filter { loadedComicIds.insert($0.id).inserted }
+                comics.append(contentsOf: appended)
+            }
+
+            let returnedCursor = resp.nextCursor?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let validNextCursor = (returnedCursor?.isEmpty == false) ? returnedCursor : nil
+            nextCursor = validNextCursor
+
+            if resp.comics.isEmpty {
+                hasMore = false
+            } else if usedCursor {
+                hasMore = (resp.hasMore == true) || (validNextCursor != nil)
+            } else {
+                hasMore = (resp.hasMore == true)
+                    || (validNextCursor != nil)
+                    || (resp.totalPages > 0 && currentPage < resp.totalPages)
+            }
 
             // 更新缓存
             if let context = modelContext {

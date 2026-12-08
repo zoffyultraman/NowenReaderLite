@@ -33,10 +33,23 @@ extension ComicDetailPreview {
             formatBadge: comic.formatBadge
         )
     }
+
+    init(recommendation: ComicRecommendationItem) {
+        self.init(
+            id: recommendation.id,
+            title: recommendation.title,
+            author: recommendation.author,
+            isNovel: recommendation.isNovel
+        )
+    }
 }
 
 struct ComicDetailRoute: Hashable {
     let preview: ComicDetailPreview
+
+    init(preview: ComicDetailPreview) {
+        self.preview = preview
+    }
 
     init(comic: Comic) {
         preview = ComicDetailPreview(comic: comic)
@@ -282,6 +295,10 @@ struct ComicDetailContent: View {
             ComicTagsSection(tags: comic.tags, onSelectTag: onSelectTag)
 
             ComicDescriptionSection(description: comic.description)
+
+            if !viewModel.similarComics.isEmpty {
+                ComicSimilarWorksSection(items: viewModel.similarComics)
+            }
 
             ComicFileLocationSection(
                 comicId: comic.id,
@@ -1187,6 +1204,75 @@ func cleanLocalContentCaches(comicIds: [String], modelContext: ModelContext?) {
     APIClient.shared.contentMutationRevision += 1
 }
 
+// MARK: - 相似作品
+
+struct ComicSimilarWorksSection: View {
+    let items: [ComicRecommendationItem]
+    @Environment(APIClient.self) private var api
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "sparkles.rectangle.stack")
+                    .foregroundStyle(.tint)
+                Text("相似作品")
+                    .font(.headline)
+            }
+            .padding(.horizontal, 16)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 12) {
+                    ForEach(items) { item in
+                        NavigationLink(
+                            value: ComicDetailRoute(preview: ComicDetailPreview(recommendation: item))
+                        ) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                AuthenticatedImage(
+                                    serverURL: api.serverURL,
+                                    comicId: item.id,
+                                    thumbnail: true
+                                )
+                                .aspectRatio(3 / 4, contentMode: .fill)
+                                .frame(width: 108, height: 144)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                .overlay(alignment: .topLeading) {
+                                    if item.isNovel {
+                                        Text("小说")
+                                            .font(.system(size: 9, weight: .bold))
+                                            .foregroundStyle(.white)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 2)
+                                            .background(Color.blue.opacity(0.88))
+                                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                                            .padding(5)
+                                    }
+                                }
+                                .bookCoverSource(id: "comic-\(item.id)")
+
+                                Text(item.title)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+
+                                if let reason = item.displayReason {
+                                    Text(reason)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .frame(width: 108, alignment: .topLeading)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+    }
+}
+
 // MARK: - 简介段落
 
 struct ComicDescriptionSection: View {
@@ -1253,6 +1339,7 @@ final class DetailViewModel {
     var isUpdatingReadingStatus = false
     var isActionErrorPresented = false
     var actionErrorMessage: String?
+    var similarComics: [ComicRecommendationItem] = []
 
     var isPerformingAction: Bool { isUpdatingFavorite || isUpdatingReadingStatus }
 
@@ -1266,9 +1353,32 @@ final class DetailViewModel {
 
     private let api = APIClient.shared
     private var modelContext: ModelContext?
+    @ObservationIgnored private var similarTask: Task<Void, Never>?
+
+    deinit {
+        similarTask?.cancel()
+    }
 
     func setModelContext(_ context: ModelContext) {
         self.modelContext = context
+    }
+
+    private func loadSimilarComics(for targetId: String) {
+        similarTask?.cancel()
+        guard !api.isOfflineMode, api.isNetworkReachable, api.isLoggedIn else {
+            similarComics = []
+            return
+        }
+        similarTask = Task { [weak self] in
+            do {
+                let items = try await APIClient.shared.fetchSimilarComics(comicId: targetId, limit: 10)
+                guard !Task.isCancelled, let self, self.currentComicId == targetId else { return }
+                self.similarComics = items.filter { $0.id != targetId }
+            } catch {
+                guard !Task.isCancelled, let self, self.currentComicId == targetId else { return }
+                self.similarComics = []
+            }
+        }
     }
 
     func load(id: String) async {
@@ -1276,10 +1386,13 @@ final class DetailViewModel {
         currentComicId = id
         isLoading = true
         errorMessage = nil
+        similarTask?.cancel()
+        similarComics = []
         do {
             let loaded = try await api.fetchComic(id: id)
             currentComicId = loaded.id
             comic = loaded
+            loadSimilarComics(for: loaded.id)
         } catch {
             guard !Task.isCancelled else {
                 isLoading = false
@@ -1334,6 +1447,7 @@ final class DetailViewModel {
             currentComicId = loaded.id
             comic = loaded
             failedAction = nil
+            loadSimilarComics(for: loaded.id)
         } catch {
             guard !Task.isCancelled else { return }
             AppLogger.error("切换格式版本失败: \(error)")

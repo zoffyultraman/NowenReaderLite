@@ -62,6 +62,10 @@ private enum APICompatibilityTests {
         try phase2CloudSyncCompatibility()
         try phase3NovelSearchCompatibility()
         try phase4ManagementAndBrandingCompatibility()
+        try cursorPaginationCompatibility()
+        try aiAndRecommendationModelsCompatibility()
+        try ttsAndAudiobookModelsCompatibility()
+        try novelReadingPositionResolverCompatibility()
         try requestEncoding()
         try await foregroundLifecycle()
         try await heartbeatAndNovel()
@@ -77,7 +81,7 @@ private enum APICompatibilityTests {
         try await searchFailureAndRetry()
         try await searchCancellation()
         try await offlineAndDebouncedSearch()
-        print("PASS: 20 API compatibility, Phase 1/2/3/4 models, reader lifecycle and search scenarios")
+        print("PASS: 24 API compatibility, P0/P1/P2 models, novel position sync, reader lifecycle and search scenarios")
     }
 
     @MainActor
@@ -825,5 +829,341 @@ private enum APICompatibilityTests {
         try await Task.sleep(nanoseconds: 40_000_000)
         try expect(client.requests.count == 1, "探测失败后不能反复调用旧版累计锁接口")
         session.stop()
+    }
+
+    @MainActor
+    private static func cursorPaginationCompatibility() throws {
+        let decoder = JSONDecoder()
+
+        let cursorPageJSON = #"""
+        {
+            "comics": [],
+            "total": 120,
+            "page": 1,
+            "pageSize": 40,
+            "totalPages": 3,
+            "nextCursor": "eyJvZmZzZXQiOjQwfQ==",
+            "hasMore": true
+        }
+        """#
+        let cursorResp = try decoder.decode(ComicListResponse.self, from: Data(cursorPageJSON.utf8))
+        try expect(cursorResp.nextCursor == "eyJvZmZzZXQiOjQwfQ==" && cursorResp.hasMore == true,
+                   "应正确解码新版游标分页的 nextCursor 与 hasMore")
+
+        let legacyOrLastPageJSON = #"""
+        {
+            "comics": [],
+            "total": 12,
+            "page": 1,
+            "pageSize": 40,
+            "totalPages": 1
+        }
+        """#
+        let legacyResp = try decoder.decode(ComicListResponse.self, from: Data(legacyOrLastPageJSON.utf8))
+        try expect(legacyResp.nextCursor == nil && legacyResp.hasMore == nil && legacyResp.totalPages == 1,
+                   "缺失 nextCursor/hasMore 时应安全回退为 nil 以兼容旧版服务端及 Go omitempty 末页")
+    }
+
+    @MainActor
+    private static func aiAndRecommendationModelsCompatibility() throws {
+        let decoder = JSONDecoder()
+
+        let statusJSON = #"""
+        {
+            "cloudAI": {"configured": true, "provider": "openai", "model": "gpt-4o"},
+            "localAI": {"configured": false, "running": false, "engine": "", "modelPath": ""}
+        }
+        """#
+        let status = try decoder.decode(AIStatusResponse.self, from: Data(statusJSON.utf8))
+        try expect(status.cloudAI.configured && status.cloudAI.provider == "openai" && status.localAI?.running == false,
+                   "AIStatusResponse 应正确解码云端与本地 AI 状态")
+
+        let partialStatus = try decoder.decode(AIStatusResponse.self, from: Data(#"{}"#.utf8))
+        try expect(!partialStatus.cloudAI.configured && partialStatus.localAI == nil,
+                   "AIStatusResponse 缺失字段时应安全回退")
+
+        let recapJSON = #"""
+        {
+            "success": true,
+            "recap": {
+                "summary": "主角一行人抵达边境要塞。",
+                "keyCharacters": "主角、队长",
+                "lastCliffhanger": "城门外出现神秘信号。"
+            }
+        }
+        """#
+        let recapResp = try decoder.decode(ChapterRecapResponse.self, from: Data(recapJSON.utf8))
+        try expect(recapResp.success == true && recapResp.recap?.summary.contains("边境要塞") == true,
+                   "ChapterRecapResponse 应正确解码前情提要")
+
+        let translateJSON = #"""
+        {
+            "success": true,
+            "cached": true,
+            "translation": {
+                "summary": "两人在走廊争执",
+                "rawText": "待て！",
+                "bubbles": [
+                    {
+                        "original": "待て！",
+                        "translated": "等等！",
+                        "position": "top-right",
+                        "type": "dialog",
+                        "speaker": "主角"
+                    }
+                ]
+            }
+        }
+        """#
+        let translateResp = try decoder.decode(PageTranslationResponse.self, from: Data(translateJSON.utf8))
+        try expect(translateResp.cached == true && translateResp.translation?.bubbles.count == 1,
+                   "PageTranslationResponse 应正确解码缓存标志与气泡数组")
+        if let bubble = translateResp.translation?.bubbles.first {
+            try expect(bubble.typeDisplayName == "对话" && bubble.positionDisplayName == "右上",
+                       "TranslatedBubble 应提供友好的中文类型与位置显示名")
+        }
+
+        let nullBubbles = try decoder.decode(PageTranslation.self, from: Data(#"{"bubbles":null}"#.utf8))
+        try expect(nullBubbles.bubbles.isEmpty && nullBubbles.summary.isEmpty && nullBubbles.rawText.isEmpty,
+                   "PageTranslation 遇到 null bubbles 时应回退为空数组")
+
+        let goalJSON = #"""
+        {
+            "success": true,
+            "recommendation": {
+                "dailyMins": 35,
+                "dailyBooks": 0,
+                "weeklyMins": 240,
+                "weeklyBooks": 2,
+                "reasoning": "你近期日均阅读约 30 分钟",
+                "encouragement": "继续保持！"
+            }
+        }
+        """#
+        let goalResp = try decoder.decode(AIGoalRecommendationResponse.self, from: Data(goalJSON.utf8))
+        try expect(goalResp.recommendation?.dailyMins == 35 && goalResp.recommendation?.weeklyBooks == 2,
+                   "AIGoalRecommendationResponse 应正确解码推荐目标")
+
+        let recJSON = #"""
+        {
+            "recommendations": [
+                {
+                    "id": "n-1",
+                    "title": "星际漫游",
+                    "score": 42.5,
+                    "reasons": ["tag_match", "unread"],
+                    "author": "作者A",
+                    "filename": "book.epub"
+                },
+                {
+                    "id": "c-2",
+                    "title": "都市怪谈",
+                    "score": 38.0,
+                    "reasons": ["similar_tags"],
+                    "aiReason": "画风与你收藏的作品相近",
+                    "filename": "vol1.cbz"
+                }
+            ]
+        }
+        """#
+        let recResp = try decoder.decode(RecommendationsResponse.self, from: Data(recJSON.utf8))
+        try expect(recResp.recommendations.count == 2, "RecommendationsResponse 应解码两条推荐")
+        try expect(recResp.recommendations[0].isNovel && recResp.recommendations[0].displayReason == "符合标签偏好",
+                   "小说文件名识别与英文 reason 中文映射应正确")
+        try expect(!recResp.recommendations[1].isNovel && recResp.recommendations[1].displayReason == "画风与你收藏的作品相近",
+                   "aiReason 存在时应优先展示 aiReason")
+
+        let similarResp = try decoder.decode(SimilarComicsResponse.self, from: Data(#"{"similar":null}"#.utf8))
+        try expect(similarResp.similar.isEmpty, "SimilarComicsResponse 遇到 null 时应安全回退为空数组")
+    }
+
+    @MainActor
+    private static func ttsAndAudiobookModelsCompatibility() throws {
+        let decoder = JSONDecoder()
+
+        let statusJSON = #"""
+        {
+            "enabled": true,
+            "canUse": true,
+            "provider": "edge",
+            "format": "mp3",
+            "mimeType": "audio/mpeg",
+            "defaultRate": 1.0,
+            "restrictToAIUsers": false,
+            "maxTextLength": 3000,
+            "casting": {
+                "narrator": "zh-CN-XiaoxiaoNeural",
+                "male": ["zh-CN-YunxiNeural"],
+                "female": ["zh-CN-XiaoyiNeural"],
+                "thought": "zh-CN-XiaoxiaoNeural",
+                "system": "zh-CN-YunyangNeural"
+            }
+        }
+        """#
+        let status = try decoder.decode(TTSStatusResponse.self, from: Data(statusJSON.utf8))
+        try expect(status.enabled && status.canUse && status.provider == "edge"
+                   && status.casting.narrator == "zh-CN-XiaoxiaoNeural",
+                   "TTSStatusResponse 应正确解码启用态与角色音色配置")
+
+        let partialStatus = try decoder.decode(TTSStatusResponse.self, from: Data(#"{}"#.utf8))
+        try expect(!partialStatus.enabled && !partialStatus.canUse && partialStatus.casting.male.isEmpty,
+                   "TTSStatusResponse 缺失字段时应安全回退")
+
+        let voicesJSON = #"""
+        {
+            "provider": "edge",
+            "source": "builtin",
+            "voices": [
+                {"id": "zh-CN-XiaoxiaoNeural", "name": "晓晓", "locale": "zh-CN", "gender": "Female"}
+            ],
+            "casting": {"narrator": "zh-CN-XiaoxiaoNeural"}
+        }
+        """#
+        let voices = try decoder.decode(TTSVoiceListResponse.self, from: Data(voicesJSON.utf8))
+        try expect(voices.voices.count == 1
+                   && voices.voices[0].displayName == "晓晓"
+                   && voices.voices[0].genderLabel == "女声",
+                   "TTSVoiceListResponse 应正确解码音色及性别标签")
+
+        let manifestJSON = #"""
+        {
+            "version": 1,
+            "comicId": "novel-1",
+            "chapterIndex": 3,
+            "title": "第四章 风起",
+            "contentHash": "abc123",
+            "source": "ai",
+            "tts": {
+                "enabled": true,
+                "provider": "edge",
+                "format": "mp3",
+                "mimeType": "audio/mpeg",
+                "rate": 1.25,
+                "multiVoice": true
+            },
+            "segmentCount": 2,
+            "cachedCount": 1,
+            "segments": [
+                {
+                    "index": 0,
+                    "type": "dialogue",
+                    "speaker": "林风",
+                    "gender": "male",
+                    "emotion": "calm",
+                    "text": "我们出发吧。",
+                    "pauseAfterMs": 320,
+                    "paragraph": -1,
+                    "voiceRole": "male",
+                    "voiceSlot": 0,
+                    "castIndex": 0,
+                    "voice": "zh-CN-YunxiNeural",
+                    "audioKey": "k0",
+                    "audioUrl": "/api/comics/novel-1/chapter/3/audiobook/audio/0?k=k0",
+                    "cached": true
+                },
+                {
+                    "index": 1,
+                    "type": "narration",
+                    "speaker": "",
+                    "text": "……",
+                    "pauseAfterMs": 200,
+                    "paragraph": 1,
+                    "voiceRole": "narrator",
+                    "voiceSlot": 0,
+                    "cached": false
+                }
+            ]
+        }
+        """#
+        let manifest = try decoder.decode(AudiobookManifest.self, from: Data(manifestJSON.utf8))
+        try expect(manifest.tts.enabled && manifest.source == "ai" && manifest.segments.count == 2,
+                   "AudiobookManifest 应正确解码章节清单与多角色分段")
+        try expect(manifest.segments[0].hasPlayableAudio && manifest.segments[0].pauseAfterMs == 320
+                   && manifest.segments[0].castIndex == 0,
+                   "有 audioUrl 的分段应标记为可播放并保留 pauseAfterMs 与 castIndex")
+        try expect(!manifest.segments[1].hasPlayableAudio,
+                   "缺失 audioUrl 的跳过分段应识别为不可播放以供引擎安全跳过")
+
+        let emptyManifest = try decoder.decode(AudiobookManifest.self, from: Data(#"{"segments":null}"#.utf8))
+        try expect(emptyManifest.segments.isEmpty && !emptyManifest.tts.enabled,
+                   "AudiobookManifest 遇到 null segments 时应安全回退")
+    }
+
+    @MainActor
+    private static func novelReadingPositionResolverCompatibility() throws {
+        // 1) 时间戳解析（UTC / 偏移 / SQLite 无时区按 UTC / Go time.Time）
+        let tUTC = NovelReadingPositionResolver.parseServerTimestamp("2026-12-06T10:20:30.123456789Z")
+        let tOffset = NovelReadingPositionResolver.parseServerTimestamp("2026-12-06T18:20:30.123+08:00")
+        let tNaive = NovelReadingPositionResolver.parseServerTimestamp("2026-12-06 10:20:30.123")
+        let tGo = NovelReadingPositionResolver.parseServerTimestamp("2026-12-06 10:20:30.123456 +0000 UTC m=+12.345")
+        try expect(tUTC != nil && tOffset != nil && tNaive != nil && tGo != nil,
+                   "应支持 RFC3339Nano、带偏移、SQLite 无时区及 Go time.Time 格式")
+        try expect(abs(tUTC!.timeIntervalSince(tOffset!)) < 0.002, "+08:00 应正确折算为同一 UTC 时刻")
+        try expect(abs(tUTC!.timeIntervalSince(tNaive!)) < 0.002, "无时区 SQLite 时间应按 UTC 解析而非本地时区")
+        try expect(abs(tUTC!.timeIntervalSince(tGo!)) < 0.002, "Go time.Time 单调时钟字符串应正确解析")
+
+        let baseTime = tUTC!
+        let newerTime = baseTime.addingTimeInterval(60)
+        let olderTime = baseTime.addingTimeInterval(-60)
+
+        let local = ReadingRecordManager.Record(
+            chapter: 5,
+            page: 4,
+            totalPages: 10,
+            positionRatio: 0.33,
+            timestamp: baseTime
+        )
+
+        // 2) 同章：本机更新 -> 保留本机精确页码
+        let d1 = NovelReadingPositionResolver.resolve(
+            totalChapters: 20, initialChapter: 0, localRecord: local,
+            serverChapter: 5, serverPositionRatio: 0.8, serverReadAt: olderTime
+        )
+        try expect(d1.chapter == 5 && d1.useLocalExactPage, "同章本机更新时应保留本机精确页码")
+
+        // 3) 同章：服务端更新但比例一致（<= 0.01）-> 保留本机精确页码
+        let d2 = NovelReadingPositionResolver.resolve(
+            totalChapters: 20, initialChapter: 0, localRecord: local,
+            serverChapter: 5, serverPositionRatio: 0.335, serverReadAt: newerTime
+        )
+        try expect(d2.chapter == 5 && d2.useLocalExactPage, "同章比例接近时应保留本机精确页码")
+
+        // 4) 同章：服务端更新但未返回有效比例（0 / nil）-> 保留本机精确页码
+        let d3 = NovelReadingPositionResolver.resolve(
+            totalChapters: 20, initialChapter: 0, localRecord: local,
+            serverChapter: 5, serverPositionRatio: 0.0, serverReadAt: newerTime
+        )
+        try expect(d3.chapter == 5 && d3.useLocalExactPage, "同章服务端缺少有效比例时应保留本机精确页码")
+
+        // 5) 同章：服务端更新且比例显著不同 -> 应用服务端比例
+        let d4 = NovelReadingPositionResolver.resolve(
+            totalChapters: 20, initialChapter: 0, localRecord: local,
+            serverChapter: 5, serverPositionRatio: 0.78, serverReadAt: newerTime
+        )
+        try expect(d4.chapter == 5 && !d4.useLocalExactPage && d4.ratio == 0.78,
+                   "同章服务端更新且比例显著不同时应应用服务端比例")
+
+        // 6) 跨章：服务端更新 -> 切到服务端章节并带比例
+        let d5 = NovelReadingPositionResolver.resolve(
+            totalChapters: 20, initialChapter: 0, localRecord: local,
+            serverChapter: 9, serverPositionRatio: 0.45, serverReadAt: newerTime
+        )
+        try expect(d5.chapter == 9 && !d5.useLocalExactPage && d5.ratio == 0.45,
+                   "跨章且服务端更新时应切换到服务端章节与比例")
+
+        // 7) 跨章：本机更新 -> 保留本机章节
+        let d6 = NovelReadingPositionResolver.resolve(
+            totalChapters: 20, initialChapter: 0, localRecord: local,
+            serverChapter: 3, serverPositionRatio: 0.9, serverReadAt: olderTime
+        )
+        try expect(d6.chapter == 5 && d6.useLocalExactPage, "跨章但本机更新时应保留本机位置")
+
+        // 8) 无本地记录：采用服务端章节与比例
+        let d7 = NovelReadingPositionResolver.resolve(
+            totalChapters: 20, initialChapter: 0, localRecord: nil,
+            serverChapter: 7, serverPositionRatio: 0.6, serverReadAt: baseTime
+        )
+        try expect(d7.chapter == 7 && d7.ratio == 0.6 && !d7.useLocalExactPage,
+                   "无本地记录时应采用服务端章节与比例")
     }
 }

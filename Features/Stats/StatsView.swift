@@ -190,10 +190,14 @@ struct GoalSettingSheet: View {
     let onDelete: (String) async -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(APIClient.self) private var api
     @State private var selectedType = "daily"
     @State private var targetMins = 30
     @State private var targetBooks = 0
     @State private var isSaving = false
+    @State private var aiRecommendation: AIGoalRecommendation?
+    @State private var isLoadingAIRecommendation = false
+    @State private var aiErrorMessage: String?
 
     var body: some View {
         NavigationStack {
@@ -212,6 +216,78 @@ struct GoalSettingSheet: View {
 
                 Section("书籍数量（可选）") {
                     Stepper(targetBooks == 0 ? "不限" : "\(targetBooks) 本", value: $targetBooks, in: 0...50, step: 1)
+                }
+
+                if api.isAIAvailable {
+                    Section("AI 建议") {
+                        Button {
+                            guard !isLoadingAIRecommendation else { return }
+                            isLoadingAIRecommendation = true
+                            aiErrorMessage = nil
+                            Task {
+                                defer { isLoadingAIRecommendation = false }
+                                do {
+                                    aiRecommendation = try await api.fetchAIGoalRecommendation()
+                                } catch {
+                                    aiErrorMessage = APIClient.friendlyAIErrorMessage(from: error)
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "sparkles")
+                                    .foregroundStyle(.tint)
+                                Text(aiRecommendation == nil ? "根据阅读习惯智能推荐" : "重新获取 AI 推荐")
+                                Spacer()
+                                if isLoadingAIRecommendation {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                }
+                            }
+                        }
+                        .disabled(isLoadingAIRecommendation || isSaving)
+
+                        if let aiErrorMessage {
+                            Text(aiErrorMessage)
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                        }
+
+                        if let rec = aiRecommendation {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 12) {
+                                    Text("每日：\(rec.dailyMins) 分钟\(rec.dailyBooks > 0 ? " / \(rec.dailyBooks) 本" : "")")
+                                        .font(.caption.weight(.medium))
+                                    Text("每周：\(rec.weeklyMins) 分钟\(rec.weeklyBooks > 0 ? " / \(rec.weeklyBooks) 本" : "")")
+                                        .font(.caption.weight(.medium))
+                                }
+                                .foregroundStyle(.primary)
+
+                                if !rec.reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    Text(rec.reasoning)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+
+                                if !rec.encouragement.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    Text(rec.encouragement)
+                                        .font(.caption2)
+                                        .foregroundStyle(.tint)
+                                }
+
+                                Button("填入当前\(selectedType == "daily" ? "每日" : "每周")目标") {
+                                    let rawMins = selectedType == "daily" ? rec.dailyMins : rec.weeklyMins
+                                    let rawBooks = selectedType == "daily" ? rec.dailyBooks : rec.weeklyBooks
+                                    let stepped = Int((Double(rawMins) / 5.0).rounded()) * 5
+                                    targetMins = min(max(stepped, 5), 480)
+                                    targetBooks = min(max(rawBooks, 0), 50)
+                                }
+                                .font(.caption.weight(.semibold))
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    }
                 }
 
                 if goals.contains(where: { $0.goal.goalType == selectedType }) {

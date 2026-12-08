@@ -10,12 +10,17 @@ struct NovelReaderView: View {
     var groupContext: ReadingGroupContext? = nil
 
     @State private var viewModel = NovelReaderViewModel()
+    @Environment(APIClient.self) private var api
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var showOverlay = false
     @State private var showChapterList = false
     @State private var showBookmarksAndNotes = false
     @State private var showSearch = false
+    @State private var showAIRecap = false
+    @State private var audiobookPlayer = AudiobookPlayer()
+    @State private var showAudiobookSheet = false
+    @State private var isAudiobookDrivingChapter = false
     @State private var isApplyingCloudPreferences = false
     @State private var pendingJumpRatio: Double? = nil
     @State private var pendingSearchQuery: String? = nil
@@ -30,6 +35,9 @@ struct NovelReaderView: View {
     @State private var restoredChapter = -1
     @State private var repaginationAnchor: (comicId: String, chapter: Int, progress: Double)?
     @State private var loadAttempt = 0
+    @State private var hasUserNavigated = false
+    @State private var hasAppliedRemoteSync = false
+    @State private var didSelectExplicitChapter = false
 
     var body: some View {
         GeometryReader { geometry in
@@ -60,6 +68,9 @@ struct NovelReaderView: View {
                         isPageInteractionEnabled: !showOverlay,
                         onToggleOverlay: { showOverlay.toggle() },
                         onPageChanged: { page in
+                            if restoredChapter == viewModel.currentChapter, page != currentPage {
+                                hasUserNavigated = true
+                            }
                             currentPage = page
                             // 尝试追加下一章（无缝翻页）
                             viewModel.tryAppendNextChapter(currentPage: page, fontSize: committedFontSize)
@@ -88,6 +99,8 @@ struct NovelReaderView: View {
                             // 兜底：如果追加还没完成（或已到本卷末章需跨卷），手动切章/切卷
                             if !viewModel.nextChapterAppended || !hasNextChapter {
                                 showOverlay = false
+                                hasUserNavigated = true
+                                didSelectExplicitChapter = true
                                 saveRecord()
                                 restoredChapter = -1
                                 currentPage = 0
@@ -100,6 +113,8 @@ struct NovelReaderView: View {
                                 return
                             }
                             showOverlay = false
+                            hasUserNavigated = true
+                            didSelectExplicitChapter = true
                             saveRecord()
                             restoredChapter = -1
                             currentPage = 99999
@@ -132,9 +147,29 @@ struct NovelReaderView: View {
                     .allowsHitTesting(false)
                     .transition(.opacity)
                 }
+
+                if audiobookPlayer.isSessionActive && !showOverlay {
+                    VStack {
+                        Spacer()
+                        NovelAudiobookMiniBar(
+                            player: audiobookPlayer,
+                            darkMode: viewModel.darkMode,
+                            onExpand: {
+                                showAudiobookSheet = true
+                            },
+                            onStop: {
+                                audiobookPlayer.stop()
+                            }
+                        )
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
             .task(id: loadAttempt) {
                 // 从 UserDefaults 恢复排版设置（避免在 @State 初始化时产生副作用）
+                hasUserNavigated = false
+                hasAppliedRemoteSync = false
+                didSelectExplicitChapter = false
                 let initialFont = UserDefaults.standard.double(forKey: UserDefaultsKey.novelFontSize).clamped(to: 12...30, default: 17)
                 let initialLineSpacing = UserDefaults.standard.double(forKey: UserDefaultsKey.novelLineSpacing).clamped(to: 2...24, default: 10)
                 let initialLetterSpacing: Double
@@ -202,6 +237,7 @@ struct NovelReaderView: View {
                 restorePosition()
             }
             .onDisappear {
+                audiobookPlayer.stop()
                 viewModel.pauseActivity()
                 viewModel.cancelBackgroundWork()
                 saveRecord()
@@ -212,9 +248,30 @@ struct NovelReaderView: View {
                     viewModel.resumeActivity()
                 } else if newPhase == .background || newPhase == .inactive {
                     saveRecord()
-                    viewModel.pauseActivity()
+                    if !audiobookPlayer.isActivelyListening {
+                        viewModel.pauseActivity()
+                    }
                     Task { await viewModel.saveProgress() }
                 }
+            }
+            .onChange(of: viewModel.currentChapter) { _, nextChapter in
+                guard audiobookPlayer.isSessionActive,
+                      !isAudiobookDrivingChapter,
+                      audiobookPlayer.chapterIndex != nextChapter else {
+                    return
+                }
+                audiobookPlayer.switchToChapter(
+                    nextChapter,
+                    chapterTitle: viewModel.currentChapterDisplayTitle()
+                )
+            }
+            .onChange(of: viewModel.currentComicId) { _, nextComicId in
+                guard audiobookPlayer.isSessionActive,
+                      !nextComicId.isEmpty,
+                      audiobookPlayer.comicId != nextComicId else {
+                    return
+                }
+                audiobookPlayer.stop()
             }
             .onChange(of: paginationSize) { _, newSize in
                 captureRepaginationAnchor()
@@ -232,6 +289,9 @@ struct NovelReaderView: View {
             }
             .onChange(of: viewModel.cloudPreferenceRevision) { _, _ in
                 applyCloudPreferencesFromViewModel()
+            }
+            .onChange(of: viewModel.remotePositionRevision) { _, _ in
+                applyLateRemotePositionIfNeeded()
             }
             .onChange(of: viewModel.darkMode) { _, newDarkMode in
                 guard !isApplyingCloudPreferences else { return }
@@ -268,8 +328,11 @@ struct NovelReaderView: View {
                     onSelect: { index in
                         showChapterList = false
                         showOverlay = false
+                        hasUserNavigated = true
+                        didSelectExplicitChapter = true
                         saveRecord()
                         pendingJumpRatio = nil
+                        restoredChapter = -1
                         currentPage = 0
                         Task { await viewModel.load(comicId: viewModel.currentComicId, chapter: index, fontSize: committedFontSize) }
                     }
@@ -338,6 +401,29 @@ struct NovelReaderView: View {
                         jumpToSearchResult(chapter: chapterIndex, query: query)
                     }
                 )
+            }
+            .sheet(isPresented: $showAIRecap) {
+                NovelAIRecapSheet(
+                    comicId: viewModel.currentComicId.isEmpty ? comicId : viewModel.currentComicId,
+                    chapterIndex: viewModel.currentChapter,
+                    chapterTitle: viewModel.currentChapterDisplayTitle(),
+                    onLoadRecap: { chapterIndex, forceRefresh in
+                        try await viewModel.loadChapterRecap(
+                            chapterIndex: chapterIndex,
+                            forceRefresh: forceRefresh
+                        )
+                    }
+                )
+                .presentationDetents([.medium, .large])
+            }
+            .sheet(isPresented: $showAudiobookSheet) {
+                NovelAudiobookSheet(
+                    player: audiobookPlayer,
+                    onStop: {
+                        audiobookPlayer.stop()
+                    }
+                )
+                .presentationDetents([.medium, .large])
             }
         }
         .toolbar(.hidden, for: .navigationBar)
@@ -409,29 +495,120 @@ struct NovelReaderView: View {
         guard restoredChapter != viewModel.currentChapter else { return }
         restoredChapter = viewModel.currentChapter
 
-        if let record = recordManager.load(comicId: viewModel.currentComicId),
-           record.chapter == viewModel.currentChapter {
-            if record.totalPages == chapterPages,
-               record.page >= 1,
-               record.page <= chapterPages {
-                let target = offset + record.page - 1
-                currentPage = min(max(target, 0), count - 1)
-            } else if let ratio = record.positionRatio {
+        if didSelectExplicitChapter {
+            didSelectExplicitChapter = false
+            return
+        }
+
+        let localRecord = recordManager.load(comicId: viewModel.currentComicId)
+        if !hasUserNavigated,
+           !hasAppliedRemoteSync,
+           let remote = viewModel.remotePosition {
+            hasAppliedRemoteSync = true
+            let decision = NovelReadingPositionResolver.resolve(
+                totalChapters: viewModel.totalChapters,
+                initialChapter: initialChapter,
+                localRecord: localRecord,
+                serverChapter: remote.chapter,
+                serverPositionRatio: remote.ratio,
+                serverReadAt: remote.readAt
+            )
+            if decision.chapter != viewModel.currentChapter {
+                pendingJumpRatio = decision.ratio ?? 0
+                restoredChapter = -1
+                currentPage = 0
+                Task {
+                    await viewModel.load(
+                        comicId: viewModel.currentComicId,
+                        chapter: decision.chapter,
+                        fontSize: committedFontSize,
+                        lineSpacing: committedLineSpacing,
+                        letterSpacing: committedLetterSpacing
+                    )
+                }
+                return
+            }
+            if decision.useLocalExactPage, let record = localRecord, record.chapter == viewModel.currentChapter {
+                applyLocalRecord(record, offset: offset, chapterPages: chapterPages, totalCount: count)
+                return
+            }
+            if let ratio = decision.ratio {
                 let relTarget = Int((ratio * Double(max(1, chapterPages - 1))).rounded())
                 currentPage = min(max(offset + relTarget, 0), count - 1)
-            } else {
-                let relZero = max(0, record.page - 1)
-                currentPage = min(max(offset + relZero, 0), count - 1)
+                saveRecord()
+                return
             }
             return
         }
 
-        if viewModel.currentChapter == initialChapter,
-           let remoteRatio = viewModel.consumeRemoteInitialPositionRatio() {
-            let relTarget = Int((remoteRatio * Double(max(1, chapterPages - 1))).rounded())
-            currentPage = min(max(offset + relTarget, 0), count - 1)
+        if let record = localRecord,
+           record.chapter == viewModel.currentChapter {
+            applyLocalRecord(record, offset: offset, chapterPages: chapterPages, totalCount: count)
         }
         // 无记录：保留 currentPage（前翻=0，回翻=99999→clamp 到末页）
+    }
+
+    private func applyLocalRecord(
+        _ record: ReadingRecordManager.Record,
+        offset: Int,
+        chapterPages: Int,
+        totalCount: Int
+    ) {
+        if record.totalPages == chapterPages,
+           record.page >= 1,
+           record.page <= chapterPages {
+            let target = offset + record.page - 1
+            currentPage = min(max(target, 0), totalCount - 1)
+        } else if let ratio = record.positionRatio {
+            let relTarget = Int((ratio * Double(max(1, chapterPages - 1))).rounded())
+            currentPage = min(max(offset + relTarget, 0), totalCount - 1)
+        } else {
+            let relZero = max(0, record.page - 1)
+            currentPage = min(max(offset + relZero, 0), totalCount - 1)
+        }
+    }
+
+    private func applyLateRemotePositionIfNeeded() {
+        guard !hasUserNavigated,
+              !didSelectExplicitChapter,
+              !hasAppliedRemoteSync,
+              pendingSearchQuery == nil,
+              pendingJumpRatio == nil,
+              !viewModel.pages.isEmpty,
+              let remote = viewModel.remotePosition else {
+            return
+        }
+        hasAppliedRemoteSync = true
+        let localRecord = recordManager.load(comicId: viewModel.currentComicId)
+        let decision = NovelReadingPositionResolver.resolve(
+            totalChapters: viewModel.totalChapters,
+            initialChapter: initialChapter,
+            localRecord: localRecord,
+            serverChapter: remote.chapter,
+            serverPositionRatio: remote.ratio,
+            serverReadAt: remote.readAt
+        )
+        if decision.chapter != viewModel.currentChapter {
+            pendingJumpRatio = decision.ratio ?? 0
+            restoredChapter = -1
+            currentPage = 0
+            Task {
+                await viewModel.load(
+                    comicId: viewModel.currentComicId,
+                    chapter: decision.chapter,
+                    fontSize: committedFontSize,
+                    lineSpacing: committedLineSpacing,
+                    letterSpacing: committedLetterSpacing
+                )
+            }
+            return
+        }
+        guard !decision.useLocalExactPage, let ratio = decision.ratio else { return }
+        let offset = viewModel.chapterPageOffsets[viewModel.currentChapter] ?? 0
+        let chapterPages = viewModel.currentChapterPageCount()
+        let relTarget = Int((ratio * Double(max(1, chapterPages - 1))).rounded())
+        currentPage = min(max(offset + relTarget, 0), viewModel.pages.count - 1)
+        saveRecord()
     }
 
     // MARK: - 保存记录
@@ -457,6 +634,8 @@ struct NovelReaderView: View {
     }
 
     private func jumpTo(chapter: Int, positionRatio: Double?) {
+        hasUserNavigated = true
+        didSelectExplicitChapter = true
         let safeChapter = max(0, chapter)
         let ratio = positionRatio.map { min(max($0, 0.0), 1.0) }
         if safeChapter == viewModel.currentChapter, !viewModel.pages.isEmpty {
@@ -477,6 +656,8 @@ struct NovelReaderView: View {
     }
 
     private func jumpToSearchResult(chapter: Int, query: String) {
+        hasUserNavigated = true
+        didSelectExplicitChapter = true
         let safeChapter = max(0, chapter)
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         pendingJumpRatio = nil
@@ -563,6 +744,80 @@ struct NovelReaderView: View {
         viewModel.updateActivityProgress(positionRatio: ratio)
     }
 
+    private func openAudiobook() {
+        configureAudiobookCallbacks()
+        if !audiobookPlayer.isSessionActive {
+            let targetComicId = viewModel.currentComicId.isEmpty ? comicId : viewModel.currentComicId
+            let ratio = currentChapterPositionRatio(for: currentPage)
+            audiobookPlayer.start(
+                comicId: targetComicId,
+                bookTitle: viewModel.comicTitle,
+                chapterIndex: viewModel.currentChapter,
+                totalChapters: viewModel.totalChapters,
+                chapterTitle: viewModel.currentChapterDisplayTitle(),
+                initialRatio: ratio
+            )
+        } else {
+            audiobookPlayer.updateContext(
+                bookTitle: viewModel.comicTitle,
+                totalChapters: viewModel.totalChapters,
+                chapterTitle: viewModel.currentChapterDisplayTitle()
+            )
+        }
+        showOverlay = false
+        showAudiobookSheet = true
+    }
+
+    private func configureAudiobookCallbacks() {
+        audiobookPlayer.onChapterChanged = { targetChapter in
+            guard targetChapter != viewModel.currentChapter else { return }
+            isAudiobookDrivingChapter = true
+            hasUserNavigated = true
+            didSelectExplicitChapter = true
+            pendingJumpRatio = nil
+            restoredChapter = -1
+            currentPage = 0
+            let targetComicId = viewModel.currentComicId.isEmpty ? comicId : viewModel.currentComicId
+            Task {
+                await viewModel.load(
+                    comicId: targetComicId,
+                    chapter: targetChapter,
+                    fontSize: committedFontSize,
+                    lineSpacing: committedLineSpacing,
+                    letterSpacing: committedLetterSpacing
+                )
+                audiobookPlayer.updateContext(
+                    bookTitle: viewModel.comicTitle,
+                    totalChapters: viewModel.totalChapters,
+                    chapterTitle: viewModel.currentChapterDisplayTitle()
+                )
+                saveRecord()
+                isAudiobookDrivingChapter = false
+            }
+        }
+
+        audiobookPlayer.onProgressUpdated = { chapter, ratio in
+            guard chapter == viewModel.currentChapter else { return }
+            let chapterPages = viewModel.currentChapterPageCount()
+            let relPageZero = Int((min(max(ratio, 0), 1) * Double(max(1, chapterPages - 1))).rounded())
+            let offset = viewModel.chapterPageOffsets[chapter] ?? 0
+            let targetPage = min(max(offset + relPageZero, 0), max(0, viewModel.pages.count - 1))
+
+            recordManager.save(
+                comicId: viewModel.currentComicId.isEmpty ? comicId : viewModel.currentComicId,
+                chapter: chapter,
+                page: relPageZero + 1,
+                totalPages: chapterPages,
+                positionRatio: ratio
+            )
+            viewModel.updateActivityProgress(positionRatio: ratio)
+
+            if scenePhase == .active, !showOverlay, !viewModel.pages.isEmpty, targetPage != currentPage {
+                currentPage = targetPage
+            }
+        }
+    }
+
     // MARK: - UI
 
     private var backgroundForTheme: Color {
@@ -587,7 +842,16 @@ struct NovelReaderView: View {
             chapterPageCount: viewModel.currentChapterPageCount(),
             isCurrentPageBookmarked: isCurrentPageBookmarked,
             notesBadgeCount: viewModel.bookmarks.count + viewModel.highlights.count,
+            showAIRecapButton: api.isAIAvailable && viewModel.currentChapter >= 1,
+            showAudiobookButton: api.isTTSAvailable,
+            isAudiobookActive: audiobookPlayer.isSessionActive,
             onDismiss: { dismiss() },
+            onShowAIRecap: {
+                showAIRecap = true
+            },
+            onShowAudiobook: {
+                openAudiobook()
+            },
             onToggleBookmark: {
                 let ratio = currentChapterPositionRatio(for: currentPage)
                 let relPage = viewModel.relativePageInChapter(currentPage)
@@ -655,6 +919,8 @@ struct NovelReaderView: View {
                     return
                 }
                 showOverlay = false
+                hasUserNavigated = true
+                didSelectExplicitChapter = true
                 saveRecord()
                 restoredChapter = -1
                 currentPage = 99999
@@ -666,6 +932,8 @@ struct NovelReaderView: View {
                 let hasNextVolume = viewModel.groupContext?.nextVolumeId != nil
                 guard hasNextChapter || hasNextVolume else { return }
                 showOverlay = false
+                hasUserNavigated = true
+                didSelectExplicitChapter = true
                 saveRecord()
                 restoredChapter = -1
                 currentPage = 0
@@ -685,14 +953,23 @@ struct NovelTopOverlay: View {
     let chapterPageCount: Int
     let isCurrentPageBookmarked: Bool
     let notesBadgeCount: Int
+    let showAIRecapButton: Bool
+    let showAudiobookButton: Bool
+    let isAudiobookActive: Bool
     let onDismiss: () -> Void
+    let onShowAIRecap: () -> Void
+    let onShowAudiobook: () -> Void
     let onToggleBookmark: () -> Void
     let onShowSearch: () -> Void
     let onShowBookmarksAndNotes: () -> Void
     let onToggleDarkMode: () -> Void
 
+    private var iconButtonWidth: CGFloat {
+        (showAIRecapButton && showAudiobookButton) ? 33 : 36
+    }
+
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: (showAIRecapButton && showAudiobookButton) ? 0 : 2) {
             ReaderBackButton(action: onDismiss)
 
             Spacer()
@@ -709,11 +986,32 @@ struct NovelTopOverlay: View {
 
             Spacer()
 
+            if showAudiobookButton {
+                Button(action: onShowAudiobook) {
+                    Image(systemName: "headphones")
+                        .font(.title3)
+                        .foregroundStyle(isAudiobookActive ? Color.accentColor : (darkMode ? Color.white : Color.primary))
+                        .frame(width: iconButtonWidth, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isAudiobookActive ? "打开听书面板" : "开始听书")
+            }
+
+            if showAIRecapButton {
+                Button(action: onShowAIRecap) {
+                    Image(systemName: "sparkles")
+                        .font(.title3)
+                        .frame(width: iconButtonWidth, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("AI 前情提要")
+            }
+
             Button(action: onToggleBookmark) {
                 Image(systemName: isCurrentPageBookmarked ? "bookmark.fill" : "bookmark")
                     .font(.title3)
                     .foregroundStyle(isCurrentPageBookmarked ? Color.yellow : (darkMode ? Color.white : Color.primary))
-                    .frame(width: 36, height: 44)
+                    .frame(width: iconButtonWidth, height: 44)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(isCurrentPageBookmarked ? "取消当前页书签" : "添加当前页书签")
@@ -721,7 +1019,7 @@ struct NovelTopOverlay: View {
             Button(action: onShowSearch) {
                 Image(systemName: "magnifyingglass")
                     .font(.title3)
-                    .frame(width: 36, height: 44)
+                    .frame(width: iconButtonWidth, height: 44)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("全书搜索")
@@ -730,7 +1028,7 @@ struct NovelTopOverlay: View {
                 ZStack(alignment: .topTrailing) {
                     Image(systemName: "note.text")
                         .font(.title3)
-                        .frame(width: 36, height: 44)
+                        .frame(width: iconButtonWidth, height: 44)
 
                     if notesBadgeCount > 0 {
                         Text("\(notesBadgeCount)")
@@ -749,7 +1047,7 @@ struct NovelTopOverlay: View {
             Button(action: onToggleDarkMode) {
                 Image(systemName: darkMode ? "sun.max" : "moon")
                     .font(.title3)
-                    .frame(width: 36, height: 44)
+                    .frame(width: iconButtonWidth, height: 44)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(darkMode ? "切换到浅色阅读" : "切换到深色阅读")
@@ -1733,11 +2031,18 @@ final class NovelReaderViewModel {
     private var typographyLetterSpacing: Double = 0
     private let api = APIClient.shared
     private let cache = ChapterCache()
+    struct RemoteNovelPosition: Equatable, Sendable {
+        let chapter: Int
+        let ratio: Double?
+        let readAt: Date?
+    }
+
     private var activityTracker: ReadingActivityTracker?
     private var isReaderActive = true
-    private var remoteInitialPositionRatio: Double?
-    private var hasConsumedRemoteRatio = false
+    private(set) var remotePosition: RemoteNovelPosition?
+    private(set) var remotePositionRevision = 0
     private var loadedCloudComicId = ""
+    private var recapCache: [String: ChapterRecap] = [:]
     private var cachedGlobalNovelPrefs: [String: ReaderPreferenceValue] = [:]
     @ObservationIgnored private var prefSaveTask: Task<Void, Never>?
     @ObservationIgnored private var cacheObserver: Any?
@@ -1870,9 +2175,9 @@ final class NovelReaderViewModel {
             bookmarks = []
             highlights = []
             comicTitle = ""
-            remoteInitialPositionRatio = nil
-            hasConsumedRemoteRatio = false
+            remotePosition = nil
             loadedCloudComicId = ""
+            recapCache.removeAll()
         }
         self.comicId = comicId
         self.currentComicId = comicId
@@ -1971,9 +2276,9 @@ final class NovelReaderViewModel {
         self.bookmarks = []
         self.highlights = []
         self.comicTitle = ""
-        self.remoteInitialPositionRatio = nil
-        self.hasConsumedRemoteRatio = false
+        self.remotePosition = nil
         self.loadedCloudComicId = ""
+        self.recapCache.removeAll()
         isLoading = true
         cache.clear()
 
@@ -2132,12 +2437,19 @@ final class NovelReaderViewModel {
         return "第 \(currentChapter + 1) 章"
     }
 
-    func consumeRemoteInitialPositionRatio() -> Double? {
-        guard !hasConsumedRemoteRatio, let ratio = remoteInitialPositionRatio else {
-            return nil
+    func loadChapterRecap(chapterIndex: Int, forceRefresh: Bool = false) async throws -> ChapterRecap {
+        let targetId = currentComicId.isEmpty ? comicId : currentComicId
+        let cacheKey = "\(targetId)_\(chapterIndex)"
+        if !forceRefresh, let cached = recapCache[cacheKey] {
+            return cached
         }
-        hasConsumedRemoteRatio = true
-        return ratio
+        let recap = try await api.fetchChapterRecap(
+            comicId: targetId,
+            chapterIndex: chapterIndex,
+            targetLang: "zh"
+        )
+        recapCache[cacheKey] = recap
+        return recap
     }
 
     func bookmarkMatching(
@@ -2563,9 +2875,12 @@ final class NovelReaderViewModel {
             if comicTitle.isEmpty, !remoteComic.title.isEmpty {
                 comicTitle = remoteComic.title
             }
-            if !hasConsumedRemoteRatio, let ratio = remoteComic.lastReadPositionRatio {
-                remoteInitialPositionRatio = ratio
-            }
+            remotePosition = RemoteNovelPosition(
+                chapter: remoteComic.lastReadPage,
+                ratio: remoteComic.lastReadPositionRatio,
+                readAt: NovelReadingPositionResolver.parseServerTimestamp(remoteComic.lastReadAt)
+            )
+            remotePositionRevision += 1
         }
 
         if groupContext == nil,
@@ -3808,6 +4123,148 @@ private struct NovelSearchResultRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+// MARK: - AI 前情提要弹窗
+
+private struct NovelAIRecapSheet: View {
+    let comicId: String
+    let chapterIndex: Int
+    let chapterTitle: String
+    let onLoadRecap: (Int, Bool) async throws -> ChapterRecap
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var recap: ChapterRecap?
+    @State private var isLoading = false
+    @State private var errorMessage: String?
+    @State private var reloadToken = 0
+    @State private var forceNextRefresh = false
+
+    private var taskID: String {
+        "\(comicId)-\(chapterIndex)-\(reloadToken)"
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if isLoading {
+                    VStack(spacing: 14) {
+                        ProgressView()
+                            .controlSize(.large)
+                        Text("正在生成前情提要…")
+                            .font(.subheadline.weight(.medium))
+                        Text("AI 正在梳理此前章节剧情，首次生成可能需要较长时间")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 28)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let errorMessage {
+                    ContentUnavailableView {
+                        Label("生成失败", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(errorMessage)
+                    } actions: {
+                        Button("重试") {
+                            forceNextRefresh = true
+                            reloadToken += 1
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                } else if let recap {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            Text("当前阅读：\(chapterTitle)")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+
+                            if !recap.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                recapCard(
+                                    title: "剧情回顾",
+                                    icon: "text.book.closed",
+                                    tint: .accentColor,
+                                    content: recap.summary
+                                )
+                            }
+
+                            if !recap.keyCharacters.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                recapCard(
+                                    title: "关键角色",
+                                    icon: "person.2",
+                                    tint: .blue,
+                                    content: recap.keyCharacters
+                                )
+                            }
+
+                            if !recap.lastCliffhanger.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                recapCard(
+                                    title: "上章悬念",
+                                    icon: "sparkles",
+                                    tint: .orange,
+                                    content: recap.lastCliffhanger
+                                )
+                            }
+                        }
+                        .padding(16)
+                    }
+                } else {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .navigationTitle("AI 前情提要")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        forceNextRefresh = true
+                        reloadToken += 1
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .disabled(isLoading)
+                    .accessibilityLabel("重新生成")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+            .task(id: taskID) {
+                let shouldForce = forceNextRefresh
+                forceNextRefresh = false
+                isLoading = true
+                errorMessage = nil
+                do {
+                    let result = try await onLoadRecap(chapterIndex, shouldForce)
+                    guard !Task.isCancelled else { return }
+                    recap = result
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    errorMessage = APIClient.friendlyAIErrorMessage(from: error)
+                }
+                isLoading = false
+            }
+        }
+    }
+
+    private func recapCard(title: String, icon: String, tint: Color, content: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(title, systemImage: icon)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(tint)
+
+            Text(content)
+                .font(.body)
+                .foregroundStyle(.primary)
+                .lineSpacing(5)
+                .textSelection(.enabled)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(Color(uiColor: .secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 }
 

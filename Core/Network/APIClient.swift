@@ -33,10 +33,32 @@ final class APIClient: ReaderWarmupClient {
     @ObservationIgnored private var pendingActivitySyncTask: Task<Void, Never>?
     var isLoggedIn: Bool = false
     var currentUser: AuthUser?
+    /// 服务端 AI 配置状态（从 /api/ai/status 获取；旧版服务端 404 时保持 nil）
+    private(set) var aiStatus: AIStatusResponse?
+    /// 服务端神经 TTS 配置状态（从 /api/tts/status 获取；旧版服务端 404 时保持 nil）
+    private(set) var ttsStatus: TTSStatusResponse?
     /// 断网离线模式：有历史登录记录但服务器不可达
     var isOfflineMode: Bool = false
     /// 网络是否可用（NWPathMonitor 实时更新，初始 false 阻止未检测到状态前的请求）
     private(set) var isNetworkReachable: Bool = false
+
+    /// 当前账号与服务端是否满足使用云端 AI 辅助阅读的条件
+    var isAIAvailable: Bool {
+        !isOfflineMode
+            && isNetworkReachable
+            && isLoggedIn
+            && (aiStatus?.cloudAI.configured == true)
+            && (currentUser?.isAdmin == true || currentUser?.aiEnabled == true)
+    }
+
+    /// 当前账号与服务端是否满足使用在线 Neural TTS 听书的条件
+    var isTTSAvailable: Bool {
+        !isOfflineMode
+            && isNetworkReachable
+            && isLoggedIn
+            && (ttsStatus?.enabled == true)
+            && (ttsStatus?.canUse == true)
+    }
     /// 网络恢复标记（用于通知 UI 刷新）
     var networkRecovered: Bool = false
     /// 服务器站点名称（从 /api/site-settings 获取，按服务器身份缓存）
@@ -274,6 +296,8 @@ final class APIClient: ReaderWarmupClient {
         UserDefaults.standard.set(normalizedBackup, forKey: UserDefaultsKey.backupServerURL)
         UserDefaults.standard.set(effectiveMode.rawValue, forKey: UserDefaultsKey.serverRouteMode)
         if !isSameProfile {
+            aiStatus = nil
+            ttsStatus = nil
             applySiteIcon(data: nil, image: nil)
             loadCachedSiteIconAsync(for: primary)
         } else if siteIconData == nil {
@@ -1111,16 +1135,23 @@ final class APIClient: ReaderWarmupClient {
                 markHasLoggedInBefore()
                 await selectFastestRouteAfterAuthentication()
                 await fetchSiteSettings()
+                async let aiTask: Void = fetchAIStatus()
+                async let ttsTask: Void = fetchTTSStatus()
+                _ = await (aiTask, ttsTask)
             } else {
                 // 服务器明确返回未登录 → 清除历史记录
                 isLoggedIn = false
                 currentUser = nil
+                aiStatus = nil
+                ttsStatus = nil
                 isOfflineMode = false
                 clearHasLoggedInBefore()
             }
         } catch APIError.unauthorized {
             isLoggedIn = false
             currentUser = nil
+            aiStatus = nil
+            ttsStatus = nil
             isOfflineMode = false
             clearHasLoggedInBefore()
         } catch {
@@ -1133,6 +1164,8 @@ final class APIClient: ReaderWarmupClient {
                 isOfflineMode = false
             }
             currentUser = nil
+            aiStatus = nil
+            ttsStatus = nil
         }
     }
 
@@ -1150,6 +1183,9 @@ final class APIClient: ReaderWarmupClient {
         markHasLoggedInBefore()
         await selectFastestRouteAfterAuthentication()
         await fetchSiteSettings()
+        async let aiTask: Void = fetchAIStatus()
+        async let ttsTask: Void = fetchTTSStatus()
+        _ = await (aiTask, ttsTask)
         return resp.user
     }
 
@@ -1165,6 +1201,9 @@ final class APIClient: ReaderWarmupClient {
         isOfflineMode = false
         markHasLoggedInBefore()
         await selectFastestRouteAfterAuthentication()
+        async let aiTask: Void = fetchAIStatus()
+        async let ttsTask: Void = fetchTTSStatus()
+        _ = await (aiTask, ttsTask)
         return resp.user
     }
 
@@ -1186,6 +1225,8 @@ final class APIClient: ReaderWarmupClient {
         }
         isLoggedIn = false
         currentUser = nil
+        aiStatus = nil
+        ttsStatus = nil
         isOfflineMode = false
         clearHasLoggedInBefore()
         clearCookiesForCurrentServer()
@@ -1416,7 +1457,8 @@ final class APIClient: ReaderWarmupClient {
         excludeGrouped: Bool? = nil,
         libraryId: String? = nil,
         directoryPath: String? = nil,
-        seriesView: Bool = false
+        seriesView: Bool = false,
+        cursor: String? = nil
     ) async throws -> ComicListResponse {
         var params: [String: String] = [
             "page": "\(page)",
@@ -1439,6 +1481,7 @@ final class APIClient: ReaderWarmupClient {
             }
         }
         if seriesView { params["seriesView"] = "true" }
+        if let cursor, !cursor.isEmpty { params["cursor"] = cursor }
         return try await get("/api/comics", query: params)
     }
 
@@ -1684,14 +1727,39 @@ final class APIClient: ReaderWarmupClient {
             }
     }
 
+    enum ConditionalDataResponse: Sendable {
+        case notModified(etag: String?)
+        case data(Data, etag: String?)
+    }
+
     /// 加载受保护的图片或 PDF；仅在本服务器资源遇到连接错误时切换线路并重试一次。
     func authenticatedData(from url: URL, timeout: TimeInterval = 15) async throws -> Data {
+        let response = try await authenticatedConditionalData(
+            from: url,
+            ifNoneMatch: nil,
+            timeout: timeout
+        )
+        switch response {
+        case .data(let data, _):
+            return data
+        case .notModified:
+            throw APIError.serverError(304, "Not Modified")
+        }
+    }
+
+    /// 条件加载受保护资源（支持 If-None-Match / ETag / 304 Not Modified）。
+    func authenticatedConditionalData(
+        from url: URL,
+        ifNoneMatch: String? = nil,
+        timeout: TimeInterval = 15
+    ) async throws -> ConditionalDataResponse {
         let absoluteURL = url.absoluteString
         let knownBase = [primaryServerURL, backupServerURL]
             .compactMap { $0 }
             .first(where: absoluteURL.hasPrefix)
         let isServerResource = knownBase != nil
         let suffix = knownBase.map { String(absoluteURL.dropFirst($0.count)) }
+        let normalizedTag = ifNoneMatch?.trimmingCharacters(in: .whitespacesAndNewlines)
 
         let (data, response) = try await performTransportRequest(
             allowsFailover: isServerResource
@@ -1702,10 +1770,27 @@ final class APIClient: ReaderWarmupClient {
             } else {
                 targetURL = url
             }
-            return authenticatedRequest(url: targetURL, timeout: timeout)
+            var request = authenticatedRequest(url: targetURL, timeout: timeout)
+            if let normalizedTag, !normalizedTag.isEmpty {
+                request.setValue(normalizedTag, forHTTPHeaderField: "If-None-Match")
+                request.cachePolicy = .reloadIgnoringLocalCacheData
+            } else if url.path.hasSuffix("/thumbnail") {
+                request.cachePolicy = .reloadIgnoringLocalCacheData
+            }
+            return request
         }
+
+        if let http = response as? HTTPURLResponse {
+            let responseETag = http.value(forHTTPHeaderField: "ETag")
+            if http.statusCode == 304 {
+                return .notModified(etag: responseETag ?? normalizedTag)
+            }
+            try validate(response: response, data: data)
+            return .data(data, etag: responseETag)
+        }
+
         try validate(response: response, data: data)
-        return data
+        return .data(data, etag: nil)
     }
 
     /// 下载到临时文件；调用方负责移动文件，并在不再使用时删除。
@@ -2434,6 +2519,234 @@ final class APIClient: ReaderWarmupClient {
         )
     }
 
+    // MARK: - AI & Recommendations
+
+    /// 探测服务端 AI 配置状态；旧版服务端返回 404 或出错时静默降级为 nil。
+    func fetchAIStatus() async {
+        guard isNetworkReachable, !isOfflineMode, isLoggedIn, !serverURL.isEmpty else {
+            aiStatus = nil
+            return
+        }
+        do {
+            let status: AIStatusResponse = try await get("/api/ai/status", timeout: 8)
+            aiStatus = status
+        } catch {
+            aiStatus = nil
+        }
+    }
+
+    /// 小说 AI 前情提要（POST /api/comics/:id/ai-chapter-recap，chapterIndex >= 1）。
+    func fetchChapterRecap(
+        comicId: String,
+        chapterIndex: Int,
+        targetLang: String = "zh"
+    ) async throws -> ChapterRecap {
+        let body = ChapterRecapBody(chapterIndex: chapterIndex, targetLang: targetLang)
+        let resp: ChapterRecapResponse = try await post(
+            "/api/comics/\(comicId)/ai-chapter-recap",
+            body: body,
+            timeout: 115
+        )
+        if let recap = resp.recap {
+            return recap
+        }
+        throw APIError.serverError(500, resp.error ?? "AI 未返回前情提要")
+    }
+
+    /// 漫画 AI 页面翻译（POST /api/comics/:id/ai-translate-page）。
+    func translateComicPage(
+        comicId: String,
+        pageIndex: Int,
+        sourceLang: String = "",
+        targetLang: String = "zh"
+    ) async throws -> (translation: PageTranslation, cached: Bool) {
+        let body = TranslatePageBody(
+            pageIndex: pageIndex,
+            sourceLang: sourceLang,
+            targetLang: targetLang
+        )
+        let resp: PageTranslationResponse = try await post(
+            "/api/comics/\(comicId)/ai-translate-page",
+            body: body,
+            timeout: 115
+        )
+        if let translation = resp.translation {
+            return (translation, resp.cached == true)
+        }
+        throw APIError.serverError(500, resp.error ?? "AI 未返回页面翻译结果")
+    }
+
+    /// AI 阅读目标推荐（POST /api/ai/recommend-goal）。
+    func fetchAIGoalRecommendation(targetLang: String = "zh") async throws -> AIGoalRecommendation {
+        let body = RecommendGoalBody(targetLang: targetLang)
+        let resp: AIGoalRecommendationResponse = try await post(
+            "/api/ai/recommend-goal",
+            body: body,
+            timeout: 60
+        )
+        if let rec = resp.recommendation {
+            return rec
+        }
+        throw APIError.serverError(500, resp.error ?? "AI 未返回目标建议")
+    }
+
+    /// 个性化推荐（GET /api/recommendations）。
+    func fetchRecommendations(
+        limit: Int = 12,
+        excludeRead: Bool = false,
+        contentType: String? = nil,
+        shuffle: Bool = false
+    ) async throws -> [ComicRecommendationItem] {
+        var params: [String: String] = [
+            "limit": "\(max(1, limit))",
+            "excludeRead": excludeRead ? "true" : "false",
+        ]
+        if let contentType, !contentType.isEmpty {
+            params["contentType"] = contentType
+        }
+        if shuffle {
+            params["shuffle"] = "true"
+        }
+        let resp: RecommendationsResponse = try await get(
+            "/api/recommendations",
+            query: params,
+            timeout: 15
+        )
+        return resp.recommendations
+    }
+
+    /// 相似作品推荐（GET /api/recommendations/similar/:id）。
+    func fetchSimilarComics(
+        comicId: String,
+        limit: Int = 10
+    ) async throws -> [ComicRecommendationItem] {
+        let resp: SimilarComicsResponse = try await get(
+            "/api/recommendations/similar/\(comicId)",
+            query: ["limit": "\(max(1, limit))"],
+            timeout: 15
+        )
+        return resp.similar
+    }
+
+    /// 将 AI 接口常见服务端错误转为更友好的中文提示。
+    static func friendlyAIErrorMessage(from error: Error) -> String {
+        let raw = error.localizedDescription
+        let lower = raw.lowercased()
+        if lower.contains("does not support vision") {
+            return "当前服务端配置的 AI 模型不支持图片视觉识别，请在服务端切换支持视觉的模型。"
+        }
+        if lower.contains("ai not configured") || lower.contains("cloud ai not configured") {
+            return "服务端尚未配置云端 AI。"
+        }
+        if lower.contains("chapterindex must be >= 1") {
+            return "第一章暂无前文可回顾，请翻到第二章及以后使用。"
+        }
+        if let urlError = error as? URLError, urlError.code == .timedOut {
+            return "AI 生成耗时较长，请求已超时，请稍后重试。"
+        }
+        return raw
+    }
+
+    // MARK: - TTS & Audiobook
+
+    /// 探测服务端神经 TTS 配置状态；旧版服务端返回 404 或出错时静默降级为 nil。
+    func fetchTTSStatus() async {
+        guard isNetworkReachable, !isOfflineMode, isLoggedIn, !serverURL.isEmpty else {
+            ttsStatus = nil
+            return
+        }
+        do {
+            let status: TTSStatusResponse = try await get("/api/tts/status", timeout: 8)
+            ttsStatus = status
+        } catch {
+            ttsStatus = nil
+        }
+    }
+
+    /// 获取服务端可用 TTS 音色列表（GET /api/tts/voices）。
+    func fetchTTSVoices(
+        provider: String? = nil,
+        locale: String? = nil,
+        refresh: Bool = false
+    ) async throws -> TTSVoiceListResponse {
+        var params: [String: String] = [:]
+        if let provider, !provider.isEmpty { params["provider"] = provider }
+        if let locale, !locale.isEmpty { params["locale"] = locale }
+        if refresh { params["refresh"] = "1" }
+        return try await get("/api/tts/voices", query: params.isEmpty ? nil : params, timeout: 15)
+    }
+
+    /// 获取章节听书确定性清单（GET /api/comics/:id/chapter/:chapterIndex/audiobook/manifest）。
+    func fetchAudiobookManifest(
+        comicId: String,
+        chapterIndex: Int,
+        source: String = "auto",
+        voice: String? = nil,
+        rate: Double = 1.0,
+        multiVoice: Bool = true
+    ) async throws -> AudiobookManifest {
+        var params: [String: String] = ["source": source]
+        let roundedRate = (rate * 100).rounded() / 100
+        if abs(roundedRate - 1.0) >= 0.01 {
+            params["rate"] = String(format: "%.2g", roundedRate)
+        }
+        if let voice = voice?.trimmingCharacters(in: .whitespacesAndNewlines), !voice.isEmpty {
+            params["voice"] = voice
+        }
+        if !multiVoice {
+            params["multiVoice"] = "0"
+        }
+        let escapedId = comicId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? comicId
+        return try await get(
+            "/api/comics/\(escapedId)/chapter/\(chapterIndex)/audiobook/manifest",
+            query: params,
+            timeout: 60
+        )
+    }
+
+    /// 下载听书清单中的单个音频分段（复用认证与双线路容灾）。
+    func fetchAudiobookSegmentAudio(audioPath: String, timeout: TimeInterval = 45) async throws -> Data {
+        let trimmed = audioPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw APIError.invalidURL }
+        let fullURLString: String
+        if trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") {
+            fullURLString = trimmed
+        } else {
+            let normalizedPath = trimmed.hasPrefix("/") ? trimmed : "/\(trimmed)"
+            fullURLString = "\(serverURL)\(normalizedPath)"
+        }
+        guard let url = URL(string: fullURLString) else {
+            throw APIError.invalidURL
+        }
+        return try await authenticatedData(from: url, timeout: timeout)
+    }
+
+    /// 将 TTS / 听书服务端错误转为友好中文提示。
+    static func friendlyTTSErrorMessage(from error: Error) -> String {
+        if case APIError.serverError(let code, let body) = error {
+            let lower = body.lowercased()
+            if code == 409 || lower.contains("manifest_stale") {
+                return "听书清单已更新，正在重新同步…"
+            }
+            if code == 403 || lower.contains("tts_forbidden") {
+                return "管理员已将语音合成限制为开通 AI 的用户。"
+            }
+            if lower.contains("tts_disabled") || lower.contains("tts_unavailable") {
+                return "服务端语音合成尚未启用或配置不可用。"
+            }
+            if lower.contains("provider_timeout") {
+                return "语音合成响应超时，请稍后重试。"
+            }
+            if code == 404 || lower.contains("chapter_not_found") {
+                return "未找到该章节内容。"
+            }
+        }
+        if let urlError = error as? URLError, urlError.code == .timedOut {
+            return "音频加载超时，请检查网络连接后重试。"
+        }
+        return error.localizedDescription
+    }
+
     // MARK: - Libraries
 
     /// 获取用户可访问的书库列表
@@ -2516,14 +2829,16 @@ final class APIClient: ReaderWarmupClient {
         _ path: String,
         body: B,
         retryOnTransportFailure: Bool = false,
-        usesAuthentication: Bool = true
+        usesAuthentication: Bool = true,
+        timeout: TimeInterval? = nil
     ) async throws -> T {
         try await performRequest(
             path: path,
             method: "POST",
             body: body,
             retryOnTransportFailure: retryOnTransportFailure,
-            usesAuthentication: usesAuthentication
+            usesAuthentication: usesAuthentication,
+            timeout: timeout
         )
     }
 
@@ -2579,7 +2894,8 @@ final class APIClient: ReaderWarmupClient {
         method: String,
         body: B,
         retryOnTransportFailure: Bool,
-        usesAuthentication: Bool
+        usesAuthentication: Bool,
+        timeout: TimeInterval? = nil
     ) async throws -> T {
         guard isNetworkReachable else { throw APIError.networkError }
         let encoder = JSONEncoder()
@@ -2592,6 +2908,9 @@ final class APIClient: ReaderWarmupClient {
             }
             var request = URLRequest(url: url)
             request.httpMethod = method
+            if let timeout {
+                request.timeoutInterval = timeout
+            }
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue("application/json", forHTTPHeaderField: "Accept")
             request.httpBody = encodedBody
@@ -2649,6 +2968,8 @@ final class APIClient: ReaderWarmupClient {
         if http.statusCode == 401 {
             isLoggedIn = false
             currentUser = nil
+            aiStatus = nil
+            ttsStatus = nil
             throw APIError.unauthorized
         }
         if http.statusCode < 200 || http.statusCode >= 300 {
@@ -2661,6 +2982,21 @@ final class APIClient: ReaderWarmupClient {
 // MARK: - 辅助类型
 
 struct EmptyBody: Encodable, Sendable {}
+
+private struct ChapterRecapBody: Encodable, Sendable {
+    let chapterIndex: Int
+    let targetLang: String
+}
+
+private struct TranslatePageBody: Encodable, Sendable {
+    let pageIndex: Int
+    let sourceLang: String
+    let targetLang: String
+}
+
+private struct RecommendGoalBody: Encodable, Sendable {
+    let targetLang: String
+}
 
 struct EmptyResponse: Decodable, Sendable {
     init() {}

@@ -574,10 +574,31 @@ struct ComicListResponse: Codable, Sendable {
     let page: Int
     let pageSize: Int
     let totalPages: Int
+    let nextCursor: String?
+    let hasMore: Bool?
+
+    init(
+        comics: [Comic],
+        total: Int,
+        page: Int,
+        pageSize: Int,
+        totalPages: Int,
+        nextCursor: String? = nil,
+        hasMore: Bool? = nil
+    ) {
+        self.comics = comics
+        self.total = total
+        self.page = page
+        self.pageSize = pageSize
+        self.totalPages = totalPages
+        self.nextCursor = nextCursor
+        self.hasMore = hasMore
+    }
 
     enum CodingKeys: String, CodingKey {
         case comics = "comics"
         case total, page, pageSize, totalPages
+        case nextCursor, hasMore
     }
 }
 
@@ -979,5 +1000,672 @@ struct NovelSearchResponse: Codable, Equatable, Sendable {
         totalMatches = max(0, try container.decodeIfPresent(Int.self, forKey: .totalMatches) ?? 0)
         truncated = try container.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
         results = try container.decodeIfPresent([NovelSearchResultItem].self, forKey: .results) ?? []
+    }
+}
+
+// MARK: - AI 状态与阅读辅助
+
+struct CloudAIStatus: Codable, Equatable, Sendable {
+    let configured: Bool
+    let provider: String
+    let model: String
+
+    init(configured: Bool = false, provider: String = "", model: String = "") {
+        self.configured = configured
+        self.provider = provider
+        self.model = model
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        configured = try container.decodeIfPresent(Bool.self, forKey: .configured) ?? false
+        provider = try container.decodeIfPresent(String.self, forKey: .provider) ?? ""
+        model = try container.decodeIfPresent(String.self, forKey: .model) ?? ""
+    }
+}
+
+struct LocalAIStatus: Codable, Equatable, Sendable {
+    let configured: Bool
+    let running: Bool
+    let engine: String
+    let modelPath: String
+
+    init(configured: Bool = false, running: Bool = false, engine: String = "", modelPath: String = "") {
+        self.configured = configured
+        self.running = running
+        self.engine = engine
+        self.modelPath = modelPath
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        configured = try container.decodeIfPresent(Bool.self, forKey: .configured) ?? false
+        running = try container.decodeIfPresent(Bool.self, forKey: .running) ?? false
+        engine = try container.decodeIfPresent(String.self, forKey: .engine) ?? ""
+        modelPath = try container.decodeIfPresent(String.self, forKey: .modelPath) ?? ""
+    }
+}
+
+struct AIStatusResponse: Codable, Equatable, Sendable {
+    let cloudAI: CloudAIStatus
+    let localAI: LocalAIStatus?
+
+    init(cloudAI: CloudAIStatus = CloudAIStatus(), localAI: LocalAIStatus? = nil) {
+        self.cloudAI = cloudAI
+        self.localAI = localAI
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        cloudAI = try container.decodeIfPresent(CloudAIStatus.self, forKey: .cloudAI) ?? CloudAIStatus()
+        localAI = try container.decodeIfPresent(LocalAIStatus.self, forKey: .localAI)
+    }
+}
+
+struct ChapterRecap: Codable, Equatable, Sendable {
+    let summary: String
+    let keyCharacters: String
+    let lastCliffhanger: String
+
+    init(summary: String = "", keyCharacters: String = "", lastCliffhanger: String = "") {
+        self.summary = summary
+        self.keyCharacters = keyCharacters
+        self.lastCliffhanger = lastCliffhanger
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        summary = try container.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        keyCharacters = try container.decodeIfPresent(String.self, forKey: .keyCharacters) ?? ""
+        lastCliffhanger = try container.decodeIfPresent(String.self, forKey: .lastCliffhanger) ?? ""
+    }
+}
+
+struct ChapterRecapResponse: Codable, Sendable {
+    let success: Bool?
+    let recap: ChapterRecap?
+    let error: String?
+}
+
+struct TranslatedBubble: Codable, Equatable, Sendable {
+    let original: String
+    let translated: String
+    let position: String
+    let type: String
+    let speaker: String
+
+    init(
+        original: String = "",
+        translated: String = "",
+        position: String = "",
+        type: String = "",
+        speaker: String = ""
+    ) {
+        self.original = original
+        self.translated = translated
+        self.position = position
+        self.type = type
+        self.speaker = speaker
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        original = try container.decodeIfPresent(String.self, forKey: .original) ?? ""
+        translated = try container.decodeIfPresent(String.self, forKey: .translated) ?? ""
+        position = try container.decodeIfPresent(String.self, forKey: .position) ?? ""
+        type = try container.decodeIfPresent(String.self, forKey: .type) ?? ""
+        speaker = try container.decodeIfPresent(String.self, forKey: .speaker) ?? ""
+    }
+
+    var typeDisplayName: String {
+        switch type.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "dialog", "dialogue": return "对话"
+        case "narration": return "旁白"
+        case "sfx": return "拟声"
+        case "sign": return "标牌"
+        case "thought": return "内心"
+        default:
+            let trimmed = type.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? "文本" : trimmed
+        }
+    }
+
+    var positionDisplayName: String {
+        switch position.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "top-left": return "左上"
+        case "top-center", "top": return "顶部"
+        case "top-right": return "右上"
+        case "center-left", "left": return "左侧"
+        case "center": return "中央"
+        case "center-right", "right": return "右侧"
+        case "bottom-left": return "左下"
+        case "bottom-center", "bottom": return "底部"
+        case "bottom-right": return "右下"
+        default:
+            return position.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+}
+
+struct PageTranslation: Codable, Equatable, Sendable {
+    let bubbles: [TranslatedBubble]
+    let rawText: String
+    let summary: String
+
+    init(bubbles: [TranslatedBubble] = [], rawText: String = "", summary: String = "") {
+        self.bubbles = bubbles
+        self.rawText = rawText
+        self.summary = summary
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        bubbles = try container.decodeIfPresent([TranslatedBubble].self, forKey: .bubbles) ?? []
+        rawText = try container.decodeIfPresent(String.self, forKey: .rawText) ?? ""
+        summary = try container.decodeIfPresent(String.self, forKey: .summary) ?? ""
+    }
+}
+
+struct PageTranslationResponse: Codable, Sendable {
+    let success: Bool?
+    let translation: PageTranslation?
+    let cached: Bool?
+    let error: String?
+}
+
+struct AIGoalRecommendation: Codable, Equatable, Sendable {
+    let dailyMins: Int
+    let dailyBooks: Int
+    let weeklyMins: Int
+    let weeklyBooks: Int
+    let reasoning: String
+    let encouragement: String
+
+    init(
+        dailyMins: Int = 30,
+        dailyBooks: Int = 0,
+        weeklyMins: Int = 180,
+        weeklyBooks: Int = 0,
+        reasoning: String = "",
+        encouragement: String = ""
+    ) {
+        self.dailyMins = max(0, dailyMins)
+        self.dailyBooks = max(0, dailyBooks)
+        self.weeklyMins = max(0, weeklyMins)
+        self.weeklyBooks = max(0, weeklyBooks)
+        self.reasoning = reasoning
+        self.encouragement = encouragement
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        dailyMins = max(0, try container.decodeIfPresent(Int.self, forKey: .dailyMins) ?? 0)
+        dailyBooks = max(0, try container.decodeIfPresent(Int.self, forKey: .dailyBooks) ?? 0)
+        weeklyMins = max(0, try container.decodeIfPresent(Int.self, forKey: .weeklyMins) ?? 0)
+        weeklyBooks = max(0, try container.decodeIfPresent(Int.self, forKey: .weeklyBooks) ?? 0)
+        reasoning = try container.decodeIfPresent(String.self, forKey: .reasoning) ?? ""
+        encouragement = try container.decodeIfPresent(String.self, forKey: .encouragement) ?? ""
+    }
+}
+
+struct AIGoalRecommendationResponse: Codable, Sendable {
+    let success: Bool?
+    let recommendation: AIGoalRecommendation?
+    let error: String?
+}
+
+// MARK: - 个性化推荐与相似作品
+
+struct ComicRecommendationItem: Codable, Equatable, Identifiable, Hashable, Sendable {
+    let id: String
+    let title: String
+    let score: Double
+    let reasons: [String]
+    let aiReason: String?
+    let coverUrl: String?
+    let author: String?
+    let genre: String?
+    let filename: String?
+    let tags: [TagItem]?
+
+    init(
+        id: String,
+        title: String,
+        score: Double = 0,
+        reasons: [String] = [],
+        aiReason: String? = nil,
+        coverUrl: String? = nil,
+        author: String? = nil,
+        genre: String? = nil,
+        filename: String? = nil,
+        tags: [TagItem]? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.score = score
+        self.reasons = reasons
+        self.aiReason = aiReason
+        self.coverUrl = coverUrl
+        self.author = author
+        self.genre = genre
+        self.filename = filename
+        self.tags = tags
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        title = try container.decodeIfPresent(String.self, forKey: .title) ?? ""
+        score = try container.decodeIfPresent(Double.self, forKey: .score) ?? 0
+        reasons = try container.decodeIfPresent([String].self, forKey: .reasons) ?? []
+        aiReason = try container.decodeIfPresent(String.self, forKey: .aiReason)
+        coverUrl = try container.decodeIfPresent(String.self, forKey: .coverUrl)
+        author = try container.decodeIfPresent(String.self, forKey: .author)
+        genre = try container.decodeIfPresent(String.self, forKey: .genre)
+        filename = try container.decodeIfPresent(String.self, forKey: .filename)
+        tags = try container.decodeIfPresent([TagItem].self, forKey: .tags)
+    }
+
+    var isNovel: Bool {
+        guard let lower = filename?.lowercased() else { return false }
+        return lower.hasSuffix(".txt")
+            || lower.hasSuffix(".epub")
+            || lower.hasSuffix(".mobi")
+            || lower.hasSuffix(".azw3")
+    }
+
+    var displayReason: String? {
+        if let ai = aiReason?.trimmingCharacters(in: .whitespacesAndNewlines), !ai.isEmpty {
+            return ai
+        }
+        for raw in reasons {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { continue }
+            switch trimmed {
+            case "similar_tags": return "相似标签"
+            case "similar_genre": return "相似题材"
+            case "same_author": return "同作者"
+            case "same_category": return "同分类"
+            case "tag_match": return "符合标签偏好"
+            case "genre_match": return "符合题材偏好"
+            case "highly_rated": return "高分精选"
+            case "unread": return "尚未阅读"
+            case "recommended": return "为你推荐"
+            default: return trimmed
+            }
+        }
+        if let author = author?.trimmingCharacters(in: .whitespacesAndNewlines), !author.isEmpty {
+            return author
+        }
+        if let genre = genre?.trimmingCharacters(in: .whitespacesAndNewlines), !genre.isEmpty {
+            return genre
+        }
+        return nil
+    }
+}
+
+struct RecommendationsResponse: Codable, Sendable {
+    let recommendations: [ComicRecommendationItem]
+
+    init(recommendations: [ComicRecommendationItem] = []) {
+        self.recommendations = recommendations
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        recommendations = try container.decodeIfPresent([ComicRecommendationItem].self, forKey: .recommendations) ?? []
+    }
+}
+
+struct SimilarComicsResponse: Codable, Sendable {
+    let similar: [ComicRecommendationItem]
+
+    init(similar: [ComicRecommendationItem] = []) {
+        self.similar = similar
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        similar = try container.decodeIfPresent([ComicRecommendationItem].self, forKey: .similar) ?? []
+    }
+}
+
+// MARK: - 神经 TTS 与有声书
+
+struct TTSCasting: Codable, Equatable, Sendable {
+    let narrator: String
+    let male: [String]
+    let female: [String]
+    let thought: String
+    let system: String
+
+    init(
+        narrator: String = "",
+        male: [String] = [],
+        female: [String] = [],
+        thought: String = "",
+        system: String = ""
+    ) {
+        self.narrator = narrator
+        self.male = male
+        self.female = female
+        self.thought = thought
+        self.system = system
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        narrator = try container.decodeIfPresent(String.self, forKey: .narrator) ?? ""
+        male = try container.decodeIfPresent([String].self, forKey: .male) ?? []
+        female = try container.decodeIfPresent([String].self, forKey: .female) ?? []
+        thought = try container.decodeIfPresent(String.self, forKey: .thought) ?? ""
+        system = try container.decodeIfPresent(String.self, forKey: .system) ?? ""
+    }
+}
+
+struct TTSStatusResponse: Codable, Equatable, Sendable {
+    let enabled: Bool
+    let canUse: Bool
+    let provider: String
+    let format: String
+    let mimeType: String
+    let defaultRate: Double
+    let restrictToAIUsers: Bool
+    let maxTextLength: Int
+    let casting: TTSCasting
+
+    init(
+        enabled: Bool = false,
+        canUse: Bool = false,
+        provider: String = "",
+        format: String = "mp3",
+        mimeType: String = "audio/mpeg",
+        defaultRate: Double = 1.0,
+        restrictToAIUsers: Bool = false,
+        maxTextLength: Int = 3000,
+        casting: TTSCasting = TTSCasting()
+    ) {
+        self.enabled = enabled
+        self.canUse = canUse
+        self.provider = provider
+        self.format = format
+        self.mimeType = mimeType
+        self.defaultRate = defaultRate
+        self.restrictToAIUsers = restrictToAIUsers
+        self.maxTextLength = maxTextLength
+        self.casting = casting
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        canUse = try container.decodeIfPresent(Bool.self, forKey: .canUse) ?? false
+        provider = try container.decodeIfPresent(String.self, forKey: .provider) ?? ""
+        format = try container.decodeIfPresent(String.self, forKey: .format) ?? "mp3"
+        mimeType = try container.decodeIfPresent(String.self, forKey: .mimeType) ?? "audio/mpeg"
+        defaultRate = try container.decodeIfPresent(Double.self, forKey: .defaultRate) ?? 1.0
+        restrictToAIUsers = try container.decodeIfPresent(Bool.self, forKey: .restrictToAIUsers) ?? false
+        maxTextLength = try container.decodeIfPresent(Int.self, forKey: .maxTextLength) ?? 3000
+        casting = try container.decodeIfPresent(TTSCasting.self, forKey: .casting) ?? TTSCasting()
+    }
+}
+
+struct TTSVoiceItem: Codable, Equatable, Identifiable, Hashable, Sendable {
+    let id: String
+    let name: String
+    let locale: String
+    let gender: String
+    let description: String?
+    let roles: [String]?
+
+    init(
+        id: String,
+        name: String = "",
+        locale: String = "",
+        gender: String = "",
+        description: String? = nil,
+        roles: [String]? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.locale = locale
+        self.gender = gender
+        self.description = description
+        self.roles = roles
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(String.self, forKey: .id) ?? ""
+        name = try container.decodeIfPresent(String.self, forKey: .name) ?? id
+        locale = try container.decodeIfPresent(String.self, forKey: .locale) ?? ""
+        gender = try container.decodeIfPresent(String.self, forKey: .gender) ?? ""
+        description = try container.decodeIfPresent(String.self, forKey: .description)
+        roles = try container.decodeIfPresent([String].self, forKey: .roles)
+    }
+
+    var displayName: String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? id : trimmed
+    }
+
+    var genderLabel: String? {
+        switch gender.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "female", "f": return "女声"
+        case "male", "m": return "男声"
+        case "neutral": return "中性"
+        default: return nil
+        }
+    }
+}
+
+struct TTSVoiceListResponse: Codable, Equatable, Sendable {
+    let provider: String
+    let source: String
+    let voices: [TTSVoiceItem]
+    let casting: TTSCasting
+    let warning: String?
+
+    init(
+        provider: String = "",
+        source: String = "",
+        voices: [TTSVoiceItem] = [],
+        casting: TTSCasting = TTSCasting(),
+        warning: String? = nil
+    ) {
+        self.provider = provider
+        self.source = source
+        self.voices = voices
+        self.casting = casting
+        self.warning = warning
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        provider = try container.decodeIfPresent(String.self, forKey: .provider) ?? ""
+        source = try container.decodeIfPresent(String.self, forKey: .source) ?? ""
+        voices = try container.decodeIfPresent([TTSVoiceItem].self, forKey: .voices) ?? []
+        casting = try container.decodeIfPresent(TTSCasting.self, forKey: .casting) ?? TTSCasting()
+        warning = try container.decodeIfPresent(String.self, forKey: .warning)
+    }
+}
+
+struct AudiobookManifestTTS: Codable, Equatable, Sendable {
+    let enabled: Bool
+    let provider: String
+    let format: String
+    let mimeType: String
+    let rate: Double
+    let multiVoice: Bool
+    let casting: TTSCasting?
+
+    init(
+        enabled: Bool = false,
+        provider: String = "",
+        format: String = "mp3",
+        mimeType: String = "audio/mpeg",
+        rate: Double = 1.0,
+        multiVoice: Bool = true,
+        casting: TTSCasting? = nil
+    ) {
+        self.enabled = enabled
+        self.provider = provider
+        self.format = format
+        self.mimeType = mimeType
+        self.rate = rate
+        self.multiVoice = multiVoice
+        self.casting = casting
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        provider = try container.decodeIfPresent(String.self, forKey: .provider) ?? ""
+        format = try container.decodeIfPresent(String.self, forKey: .format) ?? "mp3"
+        mimeType = try container.decodeIfPresent(String.self, forKey: .mimeType) ?? "audio/mpeg"
+        rate = try container.decodeIfPresent(Double.self, forKey: .rate) ?? 1.0
+        multiVoice = try container.decodeIfPresent(Bool.self, forKey: .multiVoice) ?? true
+        casting = try container.decodeIfPresent(TTSCasting.self, forKey: .casting)
+    }
+}
+
+struct AudiobookManifestSegment: Codable, Equatable, Identifiable, Sendable {
+    let index: Int
+    let type: String
+    let speaker: String
+    let gender: String?
+    let emotion: String?
+    let text: String
+    let pauseAfterMs: Int
+    let paragraph: Int
+    let voiceRole: String
+    let voiceSlot: Int
+    let castIndex: Int?
+    let voice: String?
+    let audioKey: String?
+    let audioUrl: String?
+    let cached: Bool
+
+    var id: Int { index }
+
+    init(
+        index: Int,
+        type: String = "narration",
+        speaker: String = "",
+        gender: String? = nil,
+        emotion: String? = nil,
+        text: String = "",
+        pauseAfterMs: Int = 0,
+        paragraph: Int = -1,
+        voiceRole: String = "",
+        voiceSlot: Int = 0,
+        castIndex: Int? = nil,
+        voice: String? = nil,
+        audioKey: String? = nil,
+        audioUrl: String? = nil,
+        cached: Bool = false
+    ) {
+        self.index = max(0, index)
+        self.type = type
+        self.speaker = speaker
+        self.gender = gender
+        self.emotion = emotion
+        self.text = text
+        self.pauseAfterMs = max(0, pauseAfterMs)
+        self.paragraph = paragraph
+        self.voiceRole = voiceRole
+        self.voiceSlot = voiceSlot
+        self.castIndex = castIndex
+        self.voice = voice
+        self.audioKey = audioKey
+        self.audioUrl = audioUrl
+        self.cached = cached
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        index = max(0, try container.decodeIfPresent(Int.self, forKey: .index) ?? 0)
+        type = try container.decodeIfPresent(String.self, forKey: .type) ?? "narration"
+        speaker = try container.decodeIfPresent(String.self, forKey: .speaker) ?? ""
+        gender = try container.decodeIfPresent(String.self, forKey: .gender)
+        emotion = try container.decodeIfPresent(String.self, forKey: .emotion)
+        text = try container.decodeIfPresent(String.self, forKey: .text) ?? ""
+        pauseAfterMs = max(0, try container.decodeIfPresent(Int.self, forKey: .pauseAfterMs) ?? 0)
+        paragraph = try container.decodeIfPresent(Int.self, forKey: .paragraph) ?? -1
+        voiceRole = try container.decodeIfPresent(String.self, forKey: .voiceRole) ?? ""
+        voiceSlot = try container.decodeIfPresent(Int.self, forKey: .voiceSlot) ?? 0
+        castIndex = try container.decodeIfPresent(Int.self, forKey: .castIndex)
+        voice = try container.decodeIfPresent(String.self, forKey: .voice)
+        audioKey = try container.decodeIfPresent(String.self, forKey: .audioKey)
+        audioUrl = try container.decodeIfPresent(String.self, forKey: .audioUrl)
+        cached = try container.decodeIfPresent(Bool.self, forKey: .cached) ?? false
+    }
+
+    var hasPlayableAudio: Bool {
+        guard let url = audioUrl?.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
+        return !url.isEmpty
+    }
+}
+
+struct AudiobookManifest: Codable, Equatable, Sendable {
+    let version: Int
+    let comicId: String
+    let chapterIndex: Int
+    let title: String
+    let contentHash: String
+    let source: String
+    let model: String?
+    let recap: String?
+    let tts: AudiobookManifestTTS
+    let segmentCount: Int
+    let cachedCount: Int
+    let segments: [AudiobookManifestSegment]
+    let warning: String?
+
+    init(
+        version: Int = 1,
+        comicId: String = "",
+        chapterIndex: Int = 0,
+        title: String = "",
+        contentHash: String = "",
+        source: String = "plain",
+        model: String? = nil,
+        recap: String? = nil,
+        tts: AudiobookManifestTTS = AudiobookManifestTTS(),
+        segmentCount: Int = 0,
+        cachedCount: Int = 0,
+        segments: [AudiobookManifestSegment] = [],
+        warning: String? = nil
+    ) {
+        self.version = version
+        self.comicId = comicId
+        self.chapterIndex = max(0, chapterIndex)
+        self.title = title
+        self.contentHash = contentHash
+        self.source = source
+        self.model = model
+        self.recap = recap
+        self.tts = tts
+        self.segmentCount = max(0, segmentCount)
+        self.cachedCount = max(0, cachedCount)
+        self.segments = segments
+        self.warning = warning
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        comicId = try container.decodeIfPresent(String.self, forKey: .comicId) ?? ""
+        chapterIndex = max(0, try container.decodeIfPresent(Int.self, forKey: .chapterIndex) ?? 0)
+        title = try container.decodeIfPresent(String.self, forKey: .title) ?? ""
+        contentHash = try container.decodeIfPresent(String.self, forKey: .contentHash) ?? ""
+        source = try container.decodeIfPresent(String.self, forKey: .source) ?? "plain"
+        model = try container.decodeIfPresent(String.self, forKey: .model)
+        recap = try container.decodeIfPresent(String.self, forKey: .recap)
+        tts = try container.decodeIfPresent(AudiobookManifestTTS.self, forKey: .tts) ?? AudiobookManifestTTS()
+        segments = try container.decodeIfPresent([AudiobookManifestSegment].self, forKey: .segments) ?? []
+        segmentCount = max(0, try container.decodeIfPresent(Int.self, forKey: .segmentCount) ?? segments.count)
+        cachedCount = max(0, try container.decodeIfPresent(Int.self, forKey: .cachedCount) ?? 0)
+        warning = try container.decodeIfPresent(String.self, forKey: .warning)
     }
 }

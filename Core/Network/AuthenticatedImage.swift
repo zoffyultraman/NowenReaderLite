@@ -12,6 +12,7 @@ private final class AuthenticatedImageLoader {
     }
 
     private var inFlight: [String: InFlightEntry] = [:]
+    private var inFlightRevalidations: [String: Task<UIImage?, Never>] = [:]
 
     func loadImage(from url: URL) async -> UIImage? {
         let key = url.absoluteString
@@ -27,12 +28,17 @@ private final class AuthenticatedImageLoader {
         } else {
             let newTask = Task<UIImage?, Never> {
                 do {
-                    let data = try await APIClient.shared.authenticatedData(from: url)
+                    let response = try await APIClient.shared.authenticatedConditionalData(from: url)
                     guard !Task.isCancelled else { return nil }
-                    let decoded = await Self.decodeOffMain(data)
-                    guard !Task.isCancelled, let decoded else { return nil }
-                    ImageCache.shared.set(decoded, originalData: data, forKey: key)
-                    return decoded
+                    switch response {
+                    case .data(let data, let etag):
+                        let decoded = await Self.decodeOffMain(data)
+                        guard !Task.isCancelled, let decoded else { return nil }
+                        ImageCache.shared.set(decoded, originalData: data, forKey: key, etag: etag)
+                        return decoded
+                    case .notModified:
+                        return nil
+                    }
                 } catch {
                     return nil
                 }
@@ -60,6 +66,56 @@ private final class AuthenticatedImageLoader {
             inFlight.removeValue(forKey: key)
         }
         return Task.isCancelled ? nil : result
+    }
+
+    /// 仅针对缩略图 URL 执行后台 ETag 条件校验（304 零重绘，200 返回新封面并更新缓存）。
+    func revalidateThumbnailIfNeeded(from url: URL) async -> UIImage? {
+        guard url.path.hasSuffix("/thumbnail"),
+              !APIClient.shared.isOfflineMode,
+              APIClient.shared.isNetworkReachable else {
+            return nil
+        }
+        let key = url.absoluteString
+        guard ImageCache.shared.needsRevalidation(forKey: key) else {
+            return nil
+        }
+
+        let task: Task<UIImage?, Never>
+        if let existing = inFlightRevalidations[key] {
+            task = existing
+        } else {
+            let existingETag = ImageCache.shared.etag(forKey: key)
+            let newTask = Task<UIImage?, Never> {
+                do {
+                    let response = try await APIClient.shared.authenticatedConditionalData(
+                        from: url,
+                        ifNoneMatch: existingETag,
+                        timeout: 10
+                    )
+                    guard !Task.isCancelled else { return nil }
+                    switch response {
+                    case .notModified(let newETag):
+                        ImageCache.shared.recordValidated(forKey: key, etag: newETag)
+                        return nil
+                    case .data(let data, let newETag):
+                        let decoded = await Self.decodeOffMain(data)
+                        guard !Task.isCancelled, let decoded else { return nil }
+                        ImageCache.shared.set(decoded, originalData: data, forKey: key, etag: newETag)
+                        return decoded
+                    }
+                } catch {
+                    return nil
+                }
+            }
+            inFlightRevalidations[key] = newTask
+            task = newTask
+        }
+
+        let updated = await task.value
+        if inFlightRevalidations[key] == task {
+            inFlightRevalidations.removeValue(forKey: key)
+        }
+        return Task.isCancelled ? nil : updated
     }
 
     private static func decodeOffMain(_ data: Data) async -> UIImage? {
@@ -120,11 +176,15 @@ struct AuthenticatedImage: View {
             return
         }
         let urlString = url.absoluteString
-        if loadedURL == urlString, image != nil { return }
+        if loadedURL == urlString, image != nil {
+            await revalidateIfThumbnail(url: url, urlString: urlString)
+            return
+        }
         if let memoryHit = cache.memoryImage(forKey: urlString) {
             image = memoryHit
             loadedURL = urlString
             isLoading = false
+            await revalidateIfThumbnail(url: url, urlString: urlString)
             return
         }
 
@@ -132,20 +192,31 @@ struct AuthenticatedImage: View {
         loadedURL = urlString
         isLoading = true
 
-        defer {
-            if self.url?.absoluteString == urlString {
-                isLoading = false
-            }
-        }
-
         if let loaded = await AuthenticatedImageLoader.shared.loadImage(from: url) {
             guard !Task.isCancelled, self.url?.absoluteString == urlString else { return }
+            isLoading = false
             if cache.memoryImage(forKey: urlString) != nil && loadedURL == urlString {
                 withAnimation(.easeIn(duration: 0.15)) {
                     self.image = loaded
                 }
             } else {
                 self.image = loaded
+            }
+            await revalidateIfThumbnail(url: url, urlString: urlString)
+        } else if self.url?.absoluteString == urlString {
+            isLoading = false
+        }
+    }
+
+    private func revalidateIfThumbnail(url: URL, urlString: String) async {
+        guard url.path.hasSuffix("/thumbnail"),
+              cache.needsRevalidation(forKey: urlString) else {
+            return
+        }
+        if let updated = await AuthenticatedImageLoader.shared.revalidateThumbnailIfNeeded(from: url) {
+            guard !Task.isCancelled, self.url?.absoluteString == urlString else { return }
+            withAnimation(.easeIn(duration: 0.15)) {
+                self.image = updated
             }
         }
     }

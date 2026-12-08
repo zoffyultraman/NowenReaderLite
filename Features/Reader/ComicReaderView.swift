@@ -25,6 +25,7 @@ struct ComicReaderView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.modelContext) private var modelContext
+    @Environment(APIClient.self) private var api
     @State private var showOverlay = false
     @State private var isApplyingCloudPreferences = false
 
@@ -122,11 +123,13 @@ struct ComicReaderView: View {
             // 工具栏覆盖层
             ReaderOverlayView(
                 isPresented: showOverlay || viewModel.isLoading || viewModel.totalPages <= 0,
+                comicId: viewModel.currentComicId,
                 currentPage: viewModel.currentPage,
                 totalPages: viewModel.totalPages,
                 hasGroupContext: viewModel.groupContext != nil,
                 volumeLabel: volumeLabel,
                 isRTL: $isRTL,
+                canTranslatePage: api.isAIAvailable && viewModel.totalPages > 0,
                 isCurrentPageBookmarked: viewModel.isCurrentPageBookmarked,
                 isBookmarkBusy: viewModel.isBookmarkBusy,
                 bookmarks: viewModel.bookmarks,
@@ -135,6 +138,13 @@ struct ComicReaderView: View {
                 hasComicOverride: viewModel.scopedPreferences?.comicOverride != nil,
                 isPreferenceBusy: viewModel.isPreferenceBusy,
                 onSeek: { viewModel.onSliderChanged($0) },
+                onTranslatePage: { pageIndex, sourceLang, forceRefresh in
+                    try await viewModel.translatePage(
+                        pageIndex: pageIndex,
+                        sourceLang: sourceLang,
+                        forceRefresh: forceRefresh
+                    )
+                },
                 onToggleBookmark: {
                     Task { await viewModel.toggleCurrentPageBookmark() }
                 },
@@ -245,11 +255,13 @@ struct ComicReaderView: View {
 
 struct ReaderOverlayView: View {
     let isPresented: Bool
+    let comicId: String
     let currentPage: Int
     let totalPages: Int
     let hasGroupContext: Bool
     let volumeLabel: String
     @Binding var isRTL: Bool
+    let canTranslatePage: Bool
     let isCurrentPageBookmarked: Bool
     let isBookmarkBusy: Bool
     let bookmarks: [UserBookmark]
@@ -258,6 +270,7 @@ struct ReaderOverlayView: View {
     let hasComicOverride: Bool
     let isPreferenceBusy: Bool
     let onSeek: (Int) -> Void
+    let onTranslatePage: (Int, String, Bool) async throws -> (translation: PageTranslation, cached: Bool)
     let onToggleBookmark: () -> Void
     let onUpdateBookmark: (UserBookmark, String, String) async -> Void
     let onDeleteBookmark: (UserBookmark) async -> Void
@@ -267,6 +280,7 @@ struct ReaderOverlayView: View {
 
     @State private var showSettings = false
     @State private var showBookmarks = false
+    @State private var showTranslation = false
 
     var body: some View {
         ReaderChrome(isPresented: isPresented) {
@@ -274,6 +288,17 @@ struct ReaderOverlayView: View {
                 ReaderBackButton(action: onDismiss)
 
                 Spacer()
+
+                if canTranslatePage {
+                    Button(action: { showTranslation = true }) {
+                        Image(systemName: "character.bubble")
+                            .font(.title3.weight(.medium))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("AI 翻译当前页")
+                    .disabled(totalPages <= 0)
+                }
 
                 Button(action: onToggleBookmark) {
                     Image(systemName: isCurrentPageBookmarked ? "bookmark.fill" : "bookmark")
@@ -349,6 +374,14 @@ struct ReaderOverlayView: View {
                 onUpdateBookmark: onUpdateBookmark,
                 onDeleteBookmark: onDeleteBookmark
             )
+        }
+        .sheet(isPresented: $showTranslation) {
+            ComicPageTranslationSheet(
+                comicId: comicId,
+                pageIndex: currentPage,
+                onTranslate: onTranslatePage
+            )
+            .presentationDetents([.medium, .large])
         }
     }
 }
@@ -2161,5 +2194,235 @@ struct BookmarkEditorSheet: View {
                 note = initialNote
             }
         }
+    }
+}
+
+// MARK: - 漫画 AI 页面翻译弹窗
+
+private struct ComicPageTranslationSheet: View {
+    let comicId: String
+    let pageIndex: Int
+    let onTranslate: (Int, String, Bool) async throws -> (translation: PageTranslation, cached: Bool)
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var sourceLang = ""
+    @State private var translation: PageTranslation?
+    @State private var isCached = false
+    @State private var isLoading = false
+    @State private var errorMessage: String?
+    @State private var showRawText = false
+    @State private var reloadToken = 0
+    @State private var forceNextRefresh = false
+
+    private static let sourceOptions: [(label: String, value: String)] = [
+        ("自动", ""),
+        ("日语", "ja"),
+        ("英语", "en"),
+        ("韩语", "ko"),
+    ]
+
+    private var taskID: String {
+        "\(comicId)-\(pageIndex)-\(sourceLang)-\(reloadToken)"
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    Picker("原文语言", selection: $sourceLang) {
+                        ForEach(Self.sourceOptions, id: \.value) { option in
+                            Text(option.label).tag(option.value)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(isLoading)
+
+                    if isCached && translation != nil {
+                        Text("已缓存")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+
+                Divider()
+
+                Group {
+                    if isLoading {
+                        VStack(spacing: 14) {
+                            ProgressView()
+                                .controlSize(.large)
+                            Text("正在识别并翻译第 \(pageIndex + 1) 页…")
+                                .font(.subheadline.weight(.medium))
+                            Text("首次调用视觉模型可能需要 10～30 秒")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if let errorMessage {
+                        ContentUnavailableView {
+                            Label("翻译失败", systemImage: "exclamationmark.triangle")
+                        } description: {
+                            Text(errorMessage)
+                        } actions: {
+                            Button("重试") {
+                                forceNextRefresh = true
+                                reloadToken += 1
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                    } else if let translation {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 12) {
+                                let trimmedSummary = translation.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+                                if !trimmedSummary.isEmpty {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Label("画面概述", systemImage: "sparkles")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.tint)
+                                        Text(trimmedSummary)
+                                            .font(.subheadline)
+                                            .foregroundStyle(.primary)
+                                            .textSelection(.enabled)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(12)
+                                    .background(Color(uiColor: .secondarySystemGroupedBackground))
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                                }
+
+                                if !translation.bubbles.isEmpty {
+                                    ForEach(Array(translation.bubbles.enumerated()), id: \.offset) { idx, bubble in
+                                        bubbleCard(index: idx + 1, bubble: bubble)
+                                    }
+                                } else {
+                                    let trimmedRaw = translation.rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    if trimmedRaw.isEmpty {
+                                        ContentUnavailableView(
+                                            "未检测到可翻译文字",
+                                            systemImage: "text.bubble",
+                                            description: Text("本页可能为纯画面页，可切换原文语言后重试")
+                                        )
+                                        .padding(.top, 20)
+                                    }
+                                }
+
+                                let trimmedRaw = translation.rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+                                if !trimmedRaw.isEmpty {
+                                    DisclosureGroup("查看识别原文", isExpanded: $showRawText) {
+                                        Text(trimmedRaw)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .padding(.top, 6)
+                                            .textSelection(.enabled)
+                                    }
+                                    .font(.subheadline.weight(.medium))
+                                    .padding(12)
+                                    .background(Color(uiColor: .secondarySystemGroupedBackground))
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                                }
+                            }
+                            .padding(16)
+                        }
+                    } else {
+                        ProgressView()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+            }
+            .navigationTitle("第 \(pageIndex + 1) 页 AI 翻译")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        forceNextRefresh = true
+                        reloadToken += 1
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .disabled(isLoading)
+                    .accessibilityLabel("重新翻译")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+            .task(id: taskID) {
+                let shouldForce = forceNextRefresh
+                forceNextRefresh = false
+                isLoading = true
+                errorMessage = nil
+                do {
+                    let result = try await onTranslate(pageIndex, sourceLang, shouldForce)
+                    guard !Task.isCancelled else { return }
+                    translation = result.translation
+                    isCached = result.cached
+                    showRawText = result.translation.bubbles.isEmpty
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    errorMessage = APIClient.friendlyAIErrorMessage(from: error)
+                }
+                isLoading = false
+            }
+        }
+    }
+
+    private func bubbleCard(index: Int, bubble: TranslatedBubble) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text("#\(index)")
+                    .font(.caption2.bold().monospacedDigit())
+                    .foregroundStyle(.secondary)
+
+                Text(bubble.typeDisplayName)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.tint)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+
+                let speaker = bubble.speaker.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !speaker.isEmpty {
+                    Text(speaker)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                }
+
+                Spacer()
+
+                let pos = bubble.positionDisplayName
+                if !pos.isEmpty {
+                    Text(pos)
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+
+            let translated = bubble.translated.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !translated.isEmpty {
+                Text(translated)
+                    .font(.body)
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+            }
+
+            let original = bubble.original.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !original.isEmpty {
+                Text(original)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color(uiColor: .secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 }

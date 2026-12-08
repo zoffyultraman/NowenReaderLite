@@ -42,6 +42,7 @@ final class ComicReaderViewModel {
     private var activityTracker: ReadingActivityTracker?
     private var isReaderActive = true
     private var isSwitchingVolume = false
+    private var pageTranslationCache: [String: (translation: PageTranslation, cached: Bool)] = [:]
     private let api = APIClient.shared
     private var modelContext: ModelContext?
     @ObservationIgnored private var prefSaveTask: Task<Void, Never>?
@@ -83,12 +84,33 @@ final class ComicReaderViewModel {
         self.modelContext = context
     }
 
+    func translatePage(
+        pageIndex: Int,
+        sourceLang: String,
+        forceRefresh: Bool = false
+    ) async throws -> (translation: PageTranslation, cached: Bool) {
+        let targetId = currentComicId
+        let cacheKey = "\(targetId)_\(pageIndex)_\(sourceLang)"
+        if !forceRefresh, let cached = pageTranslationCache[cacheKey] {
+            return cached
+        }
+        let result = try await api.translateComicPage(
+            comicId: targetId,
+            pageIndex: pageIndex,
+            sourceLang: sourceLang,
+            targetLang: "zh"
+        )
+        pageTranslationCache[cacheKey] = result
+        return result
+    }
+
     func load(comicId: String, initialPage: Int, groupContext: ReadingGroupContext? = nil) async {
         self.currentComicId = comicId
         self.groupContext = groupContext
         self.currentPage = initialPage
         self.bookmarks = []
         self.seriesId = nil
+        self.pageTranslationCache.removeAll()
 
         cloudLoadTask?.cancel()
         cloudLoadTask = Task { [weak self] in

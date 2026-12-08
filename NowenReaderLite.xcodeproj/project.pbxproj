@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		EE8300000000000000000002 /* NovelAudiobookPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE8300000000000000000001 /* NovelAudiobookPanel.swift */; };
+		EE8200000000000000000002 /* AudiobookPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE8200000000000000000001 /* AudiobookPlayer.swift */; };
 		EE8100000000000000000002 /* ServerRouteVerification.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE8100000000000000000001 /* ServerRouteVerification.swift */; };
 		EE8000000000000000000002 /* ServerRouteSelector.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE8000000000000000000001 /* ServerRouteSelector.swift */; };
 		EE7000000000000000000002 /* SearchViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE7000000000000000000001 /* SearchViewModel.swift */; };
@@ -61,6 +63,8 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		EE8300000000000000000001 /* NovelAudiobookPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NovelAudiobookPanel.swift; sourceTree = "<group>"; };
+		EE8200000000000000000001 /* AudiobookPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudiobookPlayer.swift; sourceTree = "<group>"; };
 		EE8100000000000000000001 /* ServerRouteVerification.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerRouteVerification.swift; sourceTree = "<group>"; };
 		EE8000000000000000000001 /* ServerRouteSelector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerRouteSelector.swift; sourceTree = "<group>"; };
 		EE7000000000000000000001 /* SearchViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchViewModel.swift; sourceTree = "<group>"; };
@@ -247,6 +251,7 @@
 				91346E6AC3EF13E05ABD82E0 /* ComicReaderView.swift */,
 				CC0000000000000000000011 /* ComicReaderViewModel.swift */,
 				57BAE200908585CFAEF2F29F /* NovelReaderView.swift */,
+				EE8300000000000000000001 /* NovelAudiobookPanel.swift */,
 				1BE60152235EF1C13E85021D /* PDFReaderView.swift */,
 			);
 			path = Reader;
@@ -320,6 +325,7 @@
 				CC000000000000000000000D /* PaginationService.swift */,
 				EE4000000000000000000001 /* NovelContentService.swift */,
 				EE5000000000000000000001 /* ReaderWarmupSession.swift */,
+				EE8200000000000000000001 /* AudiobookPlayer.swift */,
 				CC000000000000000000000F /* ChapterCache.swift */,
 				DD1000000000000000000001 /* OfflineFileManager.swift */,
 				DD1000000000000000000003 /* DownloadManager.swift */,
@@ -422,6 +428,7 @@
 				DA7EA316D1A45103D7500886 /* ComicReaderView.swift in Sources */,
 				EE6000000000000000000002 /* BookOpeningView.swift in Sources */,
 				95882555E3015F53A499BA35 /* NovelReaderView.swift in Sources */,
+				EE8300000000000000000002 /* NovelAudiobookPanel.swift in Sources */,
 				A8CB77540EE3B2CA7781AAEE /* PDFReaderView.swift in Sources */,
 				2B782AD22E6F268347228108 /* SearchView.swift in Sources */,
 				EAC5D9A804E4AC932916EE39 /* SettingsView.swift in Sources */,
@@ -443,6 +450,7 @@
 				CC000000000000000000000C /* PaginationService.swift in Sources */,
 				EE4000000000000000000002 /* NovelContentService.swift in Sources */,
 				EE5000000000000000000002 /* ReaderWarmupSession.swift in Sources */,
+				EE8200000000000000000002 /* AudiobookPlayer.swift in Sources */,
 				CC000000000000000000000E /* ChapterCache.swift in Sources */,
 				CC0000000000000000000010 /* ComicReaderViewModel.swift in Sources */,
 				DD1000000000000000000002 /* OfflineFileManager.swift in Sources */,
@@ -465,9 +473,10 @@
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_ARC = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1.2.4;
+				CURRENT_PROJECT_VERSION = 1.2.5;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
+				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = NowenReaderLite;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.books";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -477,7 +486,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.2.4;
+				MARKETING_VERSION = 1.2.5;
 				ONLY_ACTIVE_ARCH = NO;
 				SDKROOT = iphoneos;
 				SWIFT_COMPILATION_MODE = wholemodule;
@@ -532,7 +541,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.2.4;
+				MARKETING_VERSION = 1.2.5;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.nowen.readerlite;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -589,7 +598,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.2.4;
+				MARKETING_VERSION = 1.2.5;
 				PRODUCT_BUNDLE_IDENTIFIER = com.nowen.readerlite;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -608,9 +617,10 @@
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_ARC = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1.2.4;
+				CURRENT_PROJECT_VERSION = 1.2.5;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_TESTABILITY = YES;
+				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = NowenReaderLite;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.books";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -620,7 +630,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.2.4;
+				MARKETING_VERSION = 1.2.5;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG";
