@@ -112,7 +112,7 @@ struct ComicReaderView: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
-                        .background(.ultraThinMaterial, in: Capsule())
+                        .liquidGlassCapsule()
                         .environment(\.colorScheme, .dark)
                         .padding(.bottom, 28)
                 }
@@ -308,6 +308,7 @@ struct ReaderOverlayView: View {
                 }
                 .accessibilityLabel(isCurrentPageBookmarked ? "取消当前页书签" : "添加当前页书签")
                 .disabled(totalPages <= 0 || isBookmarkBusy)
+                .sensoryFeedback(.impact(flexibility: .soft), trigger: isCurrentPageBookmarked)
 
                 Button(action: { showBookmarks = true }) {
                     ZStack(alignment: .topTrailing) {
@@ -318,9 +319,10 @@ struct ReaderOverlayView: View {
 
                         if !bookmarks.isEmpty {
                             Text("\(bookmarks.count)")
-                                .font(.system(size: 10, weight: .bold).monospacedDigit())
+                                .font(.caption2.weight(.bold).monospacedDigit())
+                                .minimumScaleFactor(0.8)
                                 .foregroundStyle(.black)
-                                .padding(.horizontal, 4)
+                                .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
                                 .background(Color.yellow, in: Capsule())
                                 .offset(x: -2, y: 4)

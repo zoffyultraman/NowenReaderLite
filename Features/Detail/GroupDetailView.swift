@@ -376,37 +376,28 @@ struct VolumeCardView: View {
                 AuthenticatedImage(serverURL: serverURL, comicId: comic.id, thumbnail: true)
                     .aspectRatio(contentMode: .fill)
                     .frame(width: 112, height: 150)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .bookCoverCardChrome(cornerRadius: AppRadius.cover)
                     .bookCoverSource(id: "comic-\(comic.id)")
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 10)
-                            .stroke(.gray.opacity(0.15), lineWidth: 0.5)
-                    }
 
                 if comic.progress > 0 {
                     VStack {
                         Spacer()
                         GeometryReader { geo in
                             ZStack(alignment: .leading) {
-                                Rectangle().fill(.black.opacity(0.3))
-                                Rectangle()
+                                Capsule().fill(.black.opacity(0.3))
+                                Capsule()
                                     .fill(Color.accentColor)
                                     .frame(width: geo.size.width * CGFloat(comic.progress) / 100)
                             }
                         }
                         .frame(height: 3)
-                        .clipShape(RoundedRectangle(cornerRadius: 1.5))
+                        .padding(.horizontal, 6)
+                        .padding(.bottom, 6)
                     }
                 }
 
                 if !comic.formatBadge.isEmpty {
-                    Text(comic.formatBadge)
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(.black.opacity(0.72))
-                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                    CoverBadgePill(text: comic.formatBadge)
                         .padding(6)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
@@ -434,7 +425,7 @@ struct VolumeListRowView: View {
             AuthenticatedImage(serverURL: serverURL, comicId: comic.id, thumbnail: true)
                 .aspectRatio(contentMode: .fill)
                 .frame(width: 56, height: 80)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .bookCoverCardChrome(cornerRadius: AppRadius.smallCover)
                 .bookCoverSource(id: "comic-\(comic.id)")
 
             VStack(alignment: .leading, spacing: 4) {
@@ -446,12 +437,11 @@ struct VolumeListRowView: View {
 
                     if !comic.formatBadge.isEmpty {
                         Text(comic.formatBadge)
-                            .font(.system(size: 9, weight: .bold))
+                            .font(.caption2.weight(.semibold))
                             .foregroundStyle(Color.accentColor)
                             .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.accentColor.opacity(0.12))
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                            .padding(.vertical, 1.5)
+                            .background(Color.accentColor.opacity(0.12), in: Capsule())
                             .fixedSize()
                     }
                 }
@@ -1455,49 +1445,34 @@ struct SeriesUnitCardView: View {
                 AuthenticatedImage(serverURL: serverURL, comicId: item.comic.id, thumbnail: true)
                     .aspectRatio(contentMode: .fill)
                     .frame(height: 180)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .bookCoverCardChrome(cornerRadius: AppRadius.cover)
                     .bookCoverSource(id: "comic-\(item.comic.id)")
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 10)
-                            .stroke(.gray.opacity(0.15), lineWidth: 0.5)
-                    }
 
                 if item.comic.progress > 0 {
                     VStack {
                         Spacer()
                         GeometryReader { geo in
                             ZStack(alignment: .leading) {
-                                Rectangle().fill(.black.opacity(0.3))
-                                Rectangle()
+                                Capsule().fill(.black.opacity(0.3))
+                                Capsule()
                                     .fill(Color.accentColor)
                                     .frame(width: geo.size.width * CGFloat(item.comic.progress) / 100)
                             }
                         }
                         .frame(height: 3)
-                        .clipShape(RoundedRectangle(cornerRadius: 1.5))
+                        .padding(.horizontal, 6)
+                        .padding(.bottom, 6)
                     }
                 }
 
                 if !item.formatBadge.isEmpty {
-                    Text(item.formatBadge)
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(.black.opacity(0.72))
-                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                    CoverBadgePill(text: item.formatBadge)
                         .padding(6)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
 
                 if let status = item.comic.readingStatus, !status.isEmpty {
-                    Text(ReadingStatus.label(for: status))
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(ReadingStatus.color(for: status).opacity(0.9))
-                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                    CoverBadgePill(text: ReadingStatus.label(for: status), tint: ReadingStatus.color(for: status))
                         .padding(8)
                 }
             }
@@ -1520,7 +1495,7 @@ struct SeriesUnitListRowView: View {
             AuthenticatedImage(serverURL: serverURL, comicId: item.comic.id, thumbnail: true)
                 .aspectRatio(contentMode: .fill)
                 .frame(width: 56, height: 80)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .bookCoverCardChrome(cornerRadius: AppRadius.smallCover)
                 .bookCoverSource(id: "comic-\(item.comic.id)")
 
             VStack(alignment: .leading, spacing: 4) {
@@ -1532,25 +1507,24 @@ struct SeriesUnitListRowView: View {
 
                     if !item.formatBadge.isEmpty {
                         Text(item.formatBadge)
-                            .font(.system(size: 9, weight: .bold))
+                            .font(.caption2.weight(.semibold))
                             .foregroundStyle(Color.accentColor)
                             .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.accentColor.opacity(0.12))
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                            .padding(.vertical, 1.5)
+                            .background(Color.accentColor.opacity(0.12), in: Capsule())
                             .fixedSize()
                     }
                 }
 
                 if item.comic.pageCount > 0 {
                     Text("\(item.comic.pageCount) 页 · \(item.comic.progress)%")
-                        .font(.caption2)
+                        .font(.caption2.monospacedDigit())
                         .foregroundStyle(.tertiary)
                 }
 
                 if let status = item.comic.readingStatus, !status.isEmpty {
                     Text(ReadingStatus.label(for: status))
-                        .font(.system(size: 10, weight: .medium))
+                        .font(.caption2.weight(.medium))
                         .foregroundStyle(ReadingStatus.color(for: status))
                 }
             }

@@ -22,10 +22,28 @@ struct FavoritesView: View {
 struct FavoritesMainContent: View {
     let viewModel: FavoritesViewModel
     @Environment(APIClient.self) private var api
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    private var gridColumns: [GridItem] {
+        if sizeClass == .regular {
+            return [GridItem(.adaptive(minimum: 144, maximum: 180), spacing: 14, alignment: .top)]
+        }
+        return [
+            GridItem(.flexible(), spacing: 12, alignment: .top),
+            GridItem(.flexible(), spacing: 12, alignment: .top),
+            GridItem(.flexible(), spacing: 12, alignment: .top),
+        ]
+    }
 
     var body: some View {
         Group {
-            if viewModel.entries.isEmpty && !viewModel.isLoading {
+            if viewModel.entries.isEmpty && viewModel.isLoading {
+                ScrollView {
+                    CoverShelfSkeletonGrid(columns: gridColumns)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                }
+            } else if viewModel.entries.isEmpty && !viewModel.isLoading {
                 ContentUnavailableView(
                     "还没有收藏",
                     systemImage: "heart",
@@ -33,11 +51,7 @@ struct FavoritesMainContent: View {
                 )
             } else {
                 ScrollView {
-                    LazyVGrid(columns: [
-                        GridItem(.flexible(), spacing: 12),
-                        GridItem(.flexible(), spacing: 12),
-                        GridItem(.flexible(), spacing: 12),
-                    ], spacing: 16) {
+                    LazyVGrid(columns: gridColumns, spacing: 16) {
                         ForEach(viewModel.entries) { entry in
                             FavoritesGridCell(entry: entry, serverURL: api.serverURL)
                                 .onAppear {
@@ -77,11 +91,6 @@ struct FavoritesMainContent: View {
             networkRecovered: api.networkRecovered
         )) {
             await viewModel.loadFavorites()
-        }
-        .overlay {
-            if viewModel.isLoading && viewModel.entries.isEmpty {
-                ProgressView()
-            }
         }
     }
 }
@@ -151,18 +160,11 @@ struct OfflineUnavailableView: View {
     let subtitle: String
 
     var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 44))
-                .foregroundStyle(.tertiary)
-            Text(title)
-                .font(.headline)
-                .foregroundStyle(.secondary)
-            Text(subtitle)
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        ContentUnavailableView(
+            title,
+            systemImage: icon,
+            description: Text(subtitle)
+        )
     }
 }
 

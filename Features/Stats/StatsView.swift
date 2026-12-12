@@ -1,3 +1,4 @@
+import Charts
 import SwiftUI
 
 struct StatsView: View {
@@ -47,10 +48,27 @@ struct StatsMainContent: View {
                 }
                 .padding(.vertical, 8)
             } else if viewModel.isLoading {
-                ProgressView()
-                    .padding(.top, 100)
+                VStack(spacing: 16) {
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                        ForEach(0..<4, id: \.self) { _ in
+                            StatCard(icon: "clock.fill", title: "加载中", value: "0 分钟", color: .accentColor)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+
+                    StreakCardView(current: 0, longest: 0)
+
+                    RoundedRectangle(cornerRadius: AppRadius.card, style: .continuous)
+                        .fill(Color(uiColor: .secondarySystemGroupedBackground))
+                        .frame(height: 180)
+                        .padding(.horizontal, 16)
+                }
+                .padding(.vertical, 8)
+                .redacted(reason: .placeholder)
+                .allowsHitTesting(false)
             }
         }
+        .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("统计")
         .navigationBarTitleDisplayMode(.large)
         .task {
@@ -95,22 +113,23 @@ struct GoalProgressCard: View {
             )
             .frame(width: 64, height: 64)
             .overlay {
-                VStack(spacing: 0) {
+                VStack(spacing: 1) {
                     Text("\(progress.progressPct)%")
-                        .font(.caption.weight(.bold))
+                        .font(.caption.weight(.bold).monospacedDigit())
                     if progress.goal.targetBooks > 0 {
                         Text("\(progress.currentBooks)/\(progress.goal.targetBooks)本")
-                            .font(.system(size: 8))
+                            .font(.caption2.monospacedDigit())
+                            .minimumScaleFactor(0.75)
                             .foregroundStyle(.secondary)
                     }
                 }
             }
 
             Text(progress.goal.goalType == "daily" ? "每日目标" : "每周目标")
-                .font(.caption.weight(.medium))
+                .font(.caption.weight(.semibold))
 
             Text("\(progress.currentMins) / \(progress.goal.targetMins) 分钟")
-                .font(.caption2)
+                .font(.caption2.monospacedDigit())
                 .foregroundStyle(.secondary)
 
             if progress.achieved {
@@ -120,9 +139,11 @@ struct GoalProgressCard: View {
             }
         }
         .padding(16)
-        .frame(minWidth: 140)
-        .background(Color(uiColor: .systemGray6))
-        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .frame(minWidth: 144)
+        .background(
+            Color(uiColor: .secondarySystemGroupedBackground),
+            in: RoundedRectangle(cornerRadius: AppRadius.card, style: .continuous)
+        )
     }
 }
 
@@ -145,40 +166,111 @@ struct ProgressRingView: View {
     }
 }
 
-// MARK: - 每日柱状图
+// MARK: - 每日柱状图（Apple 原生 Swift Charts）
 
 struct DailyBarChart: View {
     let dailyStats: [EnhancedDailyStat]
+    @State private var selectedDate: String?
+
+    private var recentStats: [EnhancedDailyStat] {
+        Array(dailyStats.suffix(30))
+    }
+
+    private var selectedStat: EnhancedDailyStat? {
+        guard let selectedDate else { return nil }
+        return recentStats.first(where: { $0.date == selectedDate })
+    }
+
+    private var axisDates: [String] {
+        let count = recentStats.count
+        guard count > 0 else { return [] }
+        if count <= 6 { return recentStats.map(\.date) }
+        let strideStep = max(1, count / 5)
+        var picked: [String] = []
+        for idx in stride(from: 0, to: count, by: strideStep) {
+            picked.append(recentStats[idx].date)
+        }
+        if let last = recentStats.last?.date, picked.last != last {
+            picked.append(last)
+        }
+        return picked
+    }
 
     var body: some View {
-        let recentStats = Array(dailyStats.suffix(30))
-        let maxDuration = max(1, recentStats.map(\.duration).max() ?? 1)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                if let stat = selectedStat {
+                    Label(
+                        "\(formatMonthDay(stat.date)) · \(formatDuration(stat.duration))",
+                        systemImage: "chart.bar.fill"
+                    )
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(Color.accentColor)
+                } else {
+                    Text("近 \(recentStats.count) 天阅读时长（轻按柱条查看详情）")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
 
-        ScrollView(.horizontal) {
-            HStack(alignment: .bottom, spacing: 4) {
+            Chart {
                 ForEach(recentStats) { stat in
-                    VStack {
-                        Spacer()
-                        let height = max(CGFloat(stat.duration) / CGFloat(maxDuration) * 90, stat.duration > 0 ? 4 : 2)
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(stat.duration > 0 ? Color.accentColor : Color(uiColor: .systemGray4))
-                            .frame(width: 8, height: height)
-                        Text(formatDay(stat.date))
-                            .font(.system(size: 8))
-                            .foregroundStyle(.tertiary)
-                            .frame(width: 20)
-                    }
-                    .frame(height: 120)
+                    BarMark(
+                        x: .value("日期", stat.date),
+                        y: .value("分钟", Double(stat.duration) / 60.0)
+                    )
+                    .foregroundStyle(barColor(for: stat))
+                    .cornerRadius(3)
                 }
             }
+            .chartXSelection(value: $selectedDate)
+            .chartYScale(domain: .automatic(includesZero: true))
+            .chartXAxis {
+                AxisMarks(values: axisDates) { value in
+                    AxisValueLabel {
+                        if let raw = value.as(String.self) {
+                            Text(formatDay(raw))
+                                .font(.caption2.monospacedDigit())
+                        }
+                    }
+                }
+            }
+            .chartYAxis {
+                AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 3]))
+                        .foregroundStyle(Color(uiColor: .separator).opacity(0.45))
+                    AxisValueLabel {
+                        if let mins = value.as(Double.self) {
+                            Text("\(Int(mins.rounded()))分")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                }
+            }
+            .frame(height: 150)
+            .sensoryFeedback(.selection, trigger: selectedDate)
         }
-        .scrollIndicators(.hidden)
+    }
+
+    private func barColor(for stat: EnhancedDailyStat) -> Color {
+        if let selectedDate {
+            return stat.date == selectedDate ? Color.accentColor : Color.accentColor.opacity(0.32)
+        }
+        return stat.duration > 0 ? Color.accentColor : Color(uiColor: .systemGray4)
     }
 
     private func formatDay(_ iso: String) -> String {
         let parts = iso.split(separator: "-")
         guard parts.count >= 3 else { return iso }
-        return String(parts[2])
+        return "\(parts[1])/\(parts[2])"
+    }
+
+    private func formatMonthDay(_ iso: String) -> String {
+        let parts = iso.split(separator: "-")
+        guard parts.count >= 3 else { return iso }
+        return "\(parts[1])月\(parts[2])日"
     }
 }
 
@@ -195,6 +287,7 @@ struct GoalSettingSheet: View {
     @State private var targetMins = 30
     @State private var targetBooks = 0
     @State private var isSaving = false
+    @State private var savedFeedbackToken = 0
     @State private var aiRecommendation: AIGoalRecommendation?
     @State private var isLoadingAIRecommendation = false
     @State private var aiErrorMessage: String?
@@ -320,10 +413,12 @@ struct GoalSettingSheet: View {
                         Task {
                             defer { isSaving = false }
                             await onSave(selectedType, targetMins, targetBooks)
+                            savedFeedbackToken += 1
                             dismiss()
                         }
                     }
                     .disabled(isSaving)
+                    .sensoryFeedback(.success, trigger: savedFeedbackToken)
                 }
             }
             .onAppear {
@@ -387,8 +482,10 @@ struct GoalSectionView: View {
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 24)
-                        .background(Color(uiColor: .systemGray6))
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                        .background(
+                            Color(uiColor: .secondarySystemGroupedBackground),
+                            in: RoundedRectangle(cornerRadius: AppRadius.card, style: .continuous)
+                        )
                     }
                     .buttonStyle(.plain)
                     .padding(.horizontal, 16)
@@ -406,8 +503,10 @@ struct GoalSectionView: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 24)
-                    .background(Color(uiColor: .systemGray6))
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .background(
+                        Color(uiColor: .secondarySystemGroupedBackground),
+                        in: RoundedRectangle(cornerRadius: AppRadius.card, style: .continuous)
+                    )
                     .padding(.horizontal, 16)
                 }
             } else {
@@ -474,7 +573,7 @@ struct StreakCardView: View {
         HStack(spacing: 0) {
             VStack(spacing: 6) {
                 Text("\(current)")
-                    .font(.title.weight(.bold))
+                    .font(.title.weight(.bold).monospacedDigit())
                 Text("当前连续")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -486,7 +585,7 @@ struct StreakCardView: View {
 
             VStack(spacing: 6) {
                 Text("\(longest)")
-                    .font(.title.weight(.bold))
+                    .font(.title.weight(.bold).monospacedDigit())
                 Text("最长连续")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -494,8 +593,10 @@ struct StreakCardView: View {
             .frame(maxWidth: .infinity)
         }
         .padding(.vertical, 16)
-        .background(Color(uiColor: .systemGray6))
-        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .background(
+            Color(uiColor: .secondarySystemGroupedBackground),
+            in: RoundedRectangle(cornerRadius: AppRadius.card, style: .continuous)
+        )
         .padding(.horizontal, 16)
     }
 }
@@ -519,13 +620,14 @@ struct DailyChartCardView: View {
                     .padding(.vertical, 20)
             } else {
                 DailyBarChart(dailyStats: dailyStats)
-                    .frame(height: 140)
                     .padding(.horizontal, 16)
             }
         }
-        .padding(.vertical, 12)
-        .background(Color(uiColor: .systemGray6))
-        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .padding(.vertical, 14)
+        .background(
+            Color(uiColor: .secondarySystemGroupedBackground),
+            in: RoundedRectangle(cornerRadius: AppRadius.card, style: .continuous)
+        )
         .padding(.horizontal, 16)
     }
 }
@@ -552,23 +654,25 @@ struct GenreSectionView: View {
 
                     GeometryReader { geo in
                         let ratio = CGFloat(genre.totalTime) / CGFloat(maxTime)
-                        RoundedRectangle(cornerRadius: 3)
-                            .fill(Color.accentColor.opacity(0.7))
-                            .frame(width: geo.size.width * ratio, height: 14)
+                        Capsule()
+                            .fill(Color.accentColor.opacity(0.78))
+                            .frame(width: max(4, geo.size.width * ratio), height: 10)
                     }
-                    .frame(height: 14)
+                    .frame(height: 10)
 
                     Text(formatDuration(genre.totalTime))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
-                        .frame(width: 40, alignment: .trailing)
+                        .frame(width: 48, alignment: .trailing)
                 }
                 .padding(.horizontal, 20)
             }
         }
-        .padding(.vertical, 12)
-        .background(Color(uiColor: .systemGray6))
-        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .padding(.vertical, 14)
+        .background(
+            Color(uiColor: .secondarySystemGroupedBackground),
+            in: RoundedRectangle(cornerRadius: AppRadius.card, style: .continuous)
+        )
         .padding(.horizontal, 16)
     }
 }
@@ -665,7 +769,7 @@ struct StatCard: View {
                 .font(.title3)
                 .foregroundStyle(color)
             Text(value)
-                .font(.title3.weight(.bold))
+                .font(.title3.weight(.bold).monospacedDigit())
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
             Text(title)
@@ -674,7 +778,9 @@ struct StatCard: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 14)
-        .background(Color(uiColor: .systemGray6))
-        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .background(
+            Color(uiColor: .secondarySystemGroupedBackground),
+            in: RoundedRectangle(cornerRadius: AppRadius.card, style: .continuous)
+        )
     }
 }

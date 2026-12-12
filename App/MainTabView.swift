@@ -60,8 +60,7 @@ struct MainTabView: View {
             .tag(4)
         }
         .tint(.accentColor)
-        .toolbarBackground(.regularMaterial, for: .tabBar)
-        .toolbarBackground(.visible, for: .tabBar)
+        .adaptiveTabBarStyle()
         .onAppear {
             downloadManager.setModelContext(modelContext)
             api.startNetworkRecovery()

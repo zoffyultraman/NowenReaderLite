@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		EE8400000000000000000002 /* DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE8400000000000000000001 /* DesignSystem.swift */; };
 		EE8300000000000000000002 /* NovelAudiobookPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE8300000000000000000001 /* NovelAudiobookPanel.swift */; };
 		EE8200000000000000000002 /* AudiobookPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE8200000000000000000001 /* AudiobookPlayer.swift */; };
 		EE8100000000000000000002 /* ServerRouteVerification.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE8100000000000000000001 /* ServerRouteVerification.swift */; };
@@ -63,6 +64,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		EE8400000000000000000001 /* DesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSystem.swift; sourceTree = "<group>"; };
 		EE8300000000000000000001 /* NovelAudiobookPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NovelAudiobookPanel.swift; sourceTree = "<group>"; };
 		EE8200000000000000000001 /* AudiobookPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudiobookPlayer.swift; sourceTree = "<group>"; };
 		EE8100000000000000000001 /* ServerRouteVerification.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerRouteVerification.swift; sourceTree = "<group>"; };
@@ -337,6 +339,7 @@
 			isa = PBXGroup;
 			children = (
 				EE3344556677889900BB01 /* FormatUtils.swift */,
+				EE8400000000000000000001 /* DesignSystem.swift */,
 				CC0000000000000000000002 /* AppLogger.swift */,
 				CC0000000000000000000013 /* Comic+ReaderView.swift */,
 			);
@@ -418,6 +421,7 @@
 				66AA1122334455667700AA00 /* AuthenticatedImage.swift in Sources */,
 				33625400DAB4F8A6E2BB4F33 /* SwiftDataSchema.swift in Sources */,
 				EE3344556677889900BB02 /* FormatUtils.swift in Sources */,
+				EE8400000000000000000002 /* DesignSystem.swift in Sources */,
 				27452073BF7E16FFDA22C3D7 /* LoginView.swift in Sources */,
 				E7853F900C8BA5EB70057CEB /* ServerConfigView.swift in Sources */,
 				AABB00030000000000000001 /* ServerListView.swift in Sources */,

@@ -141,7 +141,7 @@ struct NovelReaderView: View {
                             .foregroundStyle(viewModel.darkMode ? Color.white : Color.primary)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
-                            .background(.ultraThinMaterial, in: Capsule())
+                            .liquidGlassCapsule()
                             .padding(.bottom, 28)
                     }
                     .allowsHitTesting(false)
@@ -1015,6 +1015,7 @@ struct NovelTopOverlay: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(isCurrentPageBookmarked ? "取消当前页书签" : "添加当前页书签")
+            .sensoryFeedback(.impact(flexibility: .soft), trigger: isCurrentPageBookmarked)
 
             Button(action: onShowSearch) {
                 Image(systemName: "magnifyingglass")
@@ -1032,7 +1033,8 @@ struct NovelTopOverlay: View {
 
                     if notesBadgeCount > 0 {
                         Text("\(notesBadgeCount)")
-                            .font(.system(size: 9, weight: .bold).monospacedDigit())
+                            .font(.caption2.weight(.bold).monospacedDigit())
+                            .minimumScaleFactor(0.75)
                             .foregroundStyle(.white)
                             .padding(.horizontal, 4)
                             .padding(.vertical, 1)

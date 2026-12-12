@@ -96,6 +96,7 @@ struct NovelAudiobookMiniBar: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(player.isPlaying ? "暂停听书" : "继续听书")
+                .sensoryFeedback(.impact(flexibility: .soft), trigger: player.isPlaying)
 
                 Button(action: onStop) {
                     Image(systemName: "xmark")
@@ -109,9 +110,8 @@ struct NovelAudiobookMiniBar: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
         }
-        .background(.ultraThinMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-        .shadow(color: Color.black.opacity(darkMode ? 0.35 : 0.12), radius: 8, y: 3)
+        .clipShape(RoundedRectangle(cornerRadius: AppRadius.card, style: .continuous))
+        .liquidGlassRoundedRect(cornerRadius: AppRadius.card, interactive: true, darkMode: darkMode)
         .padding(.horizontal, 14)
         .padding(.bottom, 10)
         .environment(\.colorScheme, darkMode ? .dark : .light)
@@ -126,6 +126,7 @@ struct NovelAudiobookSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var showVoicePicker = false
+    @ScaledMetric(relativeTo: .largeTitle) private var playButtonSize: CGFloat = 52
 
     private var sourceBadgeLabel: String? {
         guard let source = player.manifest?.source else { return nil }
@@ -320,11 +321,12 @@ struct NovelAudiobookSheet: View {
                                         .frame(width: 56, height: 56)
                                 } else {
                                     Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                                        .font(.system(size: 54))
+                                        .font(.system(size: playButtonSize))
                                 }
                             }
                         }
                         .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
+                        .sensoryFeedback(.impact(flexibility: .soft), trigger: player.isPlaying)
 
                         Button {
                             player.nextSegment()
@@ -364,6 +366,7 @@ struct NovelAudiobookSheet: View {
                     } label: {
                         controlPill(icon: "gauge.with.needle", text: rateDisplayText, active: abs(player.rate - 1.0) >= 0.01)
                     }
+                    .sensoryFeedback(.selection, trigger: player.rate)
 
                     Button {
                         showVoicePicker = true
@@ -378,6 +381,7 @@ struct NovelAudiobookSheet: View {
                         controlPill(icon: "person.2", text: "多角色", active: player.multiVoice)
                     }
                     .buttonStyle(.plain)
+                    .sensoryFeedback(.selection, trigger: player.multiVoice)
 
                     Menu {
                         ForEach(AudiobookSleepTimerOption.allCases, id: \.self) { option in
@@ -393,6 +397,7 @@ struct NovelAudiobookSheet: View {
                     } label: {
                         controlPill(icon: "moon.zzz", text: sleepTimerDisplayText, active: player.sleepTimer != .off)
                     }
+                    .sensoryFeedback(.selection, trigger: player.sleepTimer)
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 12)

@@ -31,19 +31,12 @@ struct DownloadListView: View {
             // 空状态
             if activeTasks.isEmpty && completedTasks.isEmpty {
                 Section {
-                    VStack(spacing: 12) {
-                        Image(systemName: "arrow.down.circle")
-                            .font(.system(size: 40))
-                            .foregroundStyle(.tertiary)
-                        Text("暂无已下载漫画")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        Text("在漫画详情页点击「下载」按钮")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 40)
+                    ContentUnavailableView(
+                        "暂无已下载内容",
+                        systemImage: "arrow.down.circle",
+                        description: Text("在作品详情页点击「离线缓存」即可保存到本机")
+                    )
+                    .listRowBackground(Color.clear)
                 }
             }
 

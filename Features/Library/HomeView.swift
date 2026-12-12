@@ -205,9 +205,9 @@ struct HomeSearchBar: View {
                     .font(.subheadline.weight(.medium))
             }
         }
-        .padding(12)
-        .background(Color(uiColor: .secondarySystemBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
         .padding(.horizontal, 16)
     }
 }
@@ -293,9 +293,11 @@ private struct LibraryPickerLabel: View {
             }
         }
         .padding(.horizontal, 12)
-        .frame(minHeight: 44)
-        .background(Color(uiColor: .secondarySystemBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .frame(minHeight: 42)
+        .background(
+            Color(uiColor: .secondarySystemBackground),
+            in: RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
+        )
     }
 }
 
@@ -324,17 +326,8 @@ struct HomeSearchResults: View {
                 ContentUnavailableView("搜索漫画或小说", systemImage: "magnifyingglass")
                     .listRowBackground(Color.clear)
             } else if searchVM.results.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.title2)
-                        .foregroundStyle(.tertiary)
-                    Text("没有找到结果")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.top, 60)
-                .listRowBackground(Color.clear)
+                ContentUnavailableView.search(text: searchVM.query)
+                    .listRowBackground(Color.clear)
             } else {
                 ForEach(searchVM.results) { comic in
                     NavigationLink(value: ComicDetailRoute(comic: comic)) {
@@ -457,17 +450,16 @@ struct HomeMainContent: View {
                 Button {
                     Task { await api.retryConnection() }
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 5) {
                         Image(systemName: "wifi.slash")
-                            .font(.system(size: 10))
+                            .font(.caption2)
                         Text("离线")
-                            .font(.system(size: 11))
+                            .font(.caption2.weight(.medium))
                     }
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(.ultraThinMaterial)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .liquidGlassCapsule(interactive: true)
                 }
                 .padding(.trailing, 16)
                 .padding(.bottom, 8)
@@ -506,11 +498,14 @@ private struct HomeLibraryControlBar: View {
                 }
                     .font(.subheadline.weight(.medium))
                     .padding(.horizontal, 10)
-                    .frame(minHeight: 44)
-                    .background(Color(uiColor: .secondarySystemBackground))
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .frame(minHeight: 42)
+                    .background(
+                        Color(uiColor: .secondarySystemBackground),
+                        in: RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
+                    )
             }
             .accessibilityLabel("排序：\(sortOption.label)")
+            .sensoryFeedback(.selection, trigger: sortOption)
 
             Button {
                 withAnimation(.snappy) {
@@ -519,11 +514,14 @@ private struct HomeLibraryControlBar: View {
             } label: {
                 Image(systemName: viewMode == .grid ? "list.bullet" : "square.grid.2x2")
                     .font(.body.weight(.medium))
-                    .frame(width: 44, height: 44)
-                    .background(Color(uiColor: .secondarySystemBackground))
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .frame(width: 42, height: 42)
+                    .background(
+                        Color(uiColor: .secondarySystemBackground),
+                        in: RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
+                    )
             }
             .accessibilityLabel(viewMode == .grid ? "切换到列表" : "切换到网格")
+            .sensoryFeedback(.selection, trigger: viewMode)
         }
     }
 }
@@ -647,44 +645,39 @@ struct ContinueReadingCard: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            AuthenticatedImage(serverURL: serverURL, comicId: id, thumbnail: true)
-                .aspectRatio(3/4, contentMode: .fill)
-                .frame(width: 116, height: 158)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(alignment: .topLeading) {
-                    Text(isNovel ? "小说" : "漫画")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(isNovel ? Color.blue.opacity(0.88) : Color.green.opacity(0.88))
-                        .clipShape(RoundedRectangle(cornerRadius: 4))
-                        .padding(7)
+        HStack(spacing: 14) {
+            Color(uiColor: .secondarySystemFill)
+                .frame(width: 112, height: 150)
+                .overlay {
+                    AuthenticatedImage(serverURL: serverURL, comicId: id, thumbnail: true)
+                        .scaledToFill()
                 }
+                .clipped()
+                .overlay(alignment: .topLeading) {
+                    CoverBadgePill(text: isNovel ? "小说" : "漫画")
+                        .padding(6)
+                }
+                .bookCoverCardChrome(cornerRadius: AppRadius.smallCover)
                 .bookCoverSource(id: "continue-\(id)")
 
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 Text(title)
                     .font(.headline)
                     .foregroundStyle(.primary)
                     .lineLimit(2)
-
-                Text("第 \(currentPage) \(isNovel ? "章" : "页")")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-
-                Spacer()
+                    .multilineTextAlignment(.leading)
 
                 HStack(spacing: 4) {
                     Text("\(progress)%")
                         .foregroundStyle(.tint)
-                    Text("· \(currentPage)/\(max(pageCount, 1)) \(isNovel ? "章" : "页")")
+                    Text("· 第 \(currentPage)/\(max(pageCount, 1)) \(isNovel ? "章" : "页")")
                         .foregroundStyle(.secondary)
                 }
                 .font(.caption.weight(.medium))
                 .monospacedDigit()
+                .lineLimit(1)
+
+                Spacer(minLength: 4)
 
                 GeometryReader { geometry in
                     ZStack(alignment: .leading) {
@@ -704,24 +697,34 @@ struct ContinueReadingCard: View {
                 .accessibilityLabel("阅读进度")
                 .accessibilityValue("\(progress)%")
 
-                Text("继续阅读")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 38)
-                    .background(Color.accentColor)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                HStack {
+                    Label("继续阅读", systemImage: "play.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tint)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color.accentColor.opacity(0.12), in: Capsule())
+
+                    Spacer()
+
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
             }
-            .padding(.vertical, 8)
+            .padding(.vertical, 4)
         }
         .padding(10)
-        .frame(maxWidth: .infinity, minHeight: 178, maxHeight: 178)
-        .background(Color(uiColor: .secondarySystemBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .frame(maxWidth: .infinity, minHeight: 170, maxHeight: 170)
+        .background(
+            Color(uiColor: .secondarySystemGroupedBackground),
+            in: RoundedRectangle(cornerRadius: AppRadius.continueCard, style: .continuous)
+        )
         .overlay {
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(Color(uiColor: .separator).opacity(0.35), lineWidth: 0.5)
+            RoundedRectangle(cornerRadius: AppRadius.continueCard, style: .continuous)
+                .stroke(Color(uiColor: .separator).opacity(0.28), lineWidth: 0.5)
         }
+        .shadow(color: Color.black.opacity(0.06), radius: 6, y: 2)
     }
 }
 
@@ -774,7 +777,7 @@ private struct LibraryContentView: View {
     }
 
     private var gridColumns: [GridItem] {
-        [GridItem(.adaptive(minimum: sizeClass == .regular ? 160 : 105), spacing: 12)]
+        [GridItem(.adaptive(minimum: sizeClass == .regular ? 156 : 104), spacing: 12, alignment: .top)]
     }
 
     var body: some View {
@@ -804,7 +807,11 @@ private struct LibraryContentView: View {
             }
 
             Group {
-                if shelfEntries.isEmpty && !loading {
+                if shelfEntries.isEmpty && loading {
+                    CoverShelfSkeletonGrid(columns: gridColumns)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                } else if shelfEntries.isEmpty && !loading {
                     LibraryEmptyState(contentType: contentType)
                 } else if viewMode == .grid {
                     LibraryShelfGridView(
@@ -1089,15 +1096,11 @@ private struct LibraryEmptyState: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: contentType == "novel" ? "text.book.closed" : "books.vertical")
-                .font(.system(size: 44))
-                .foregroundStyle(.tertiary)
-            Text(title)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-        }
-        .padding(.top, 60)
+        ContentUnavailableView(
+            title,
+            systemImage: contentType == "novel" ? "text.book.closed" : "books.vertical"
+        )
+        .padding(.top, 40)
     }
 }
 
@@ -1118,54 +1121,42 @@ struct GroupCardView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            Group {
-                if let url = coverImageURL {
-                    AuthenticatedImage(url: url)
-                } else {
-                    Color(uiColor: .systemGray5)
-                        .overlay {
-                            Image(systemName: "rectangle.stack")
-                                .font(.title2)
-                                .foregroundStyle(.tertiary)
-                        }
+        VStack(alignment: .leading, spacing: 6) {
+            Color(uiColor: .secondarySystemFill)
+                .aspectRatio(3 / 4, contentMode: .fit)
+                .overlay {
+                    if let url = coverImageURL {
+                        AuthenticatedImage(url: url)
+                            .scaledToFill()
+                    } else {
+                        Image(systemName: "rectangle.stack")
+                            .font(.title2)
+                            .foregroundStyle(.tertiary)
+                    }
                 }
+                .clipped()
+                .overlay(alignment: .topLeading) {
+                CoverBadgePill(text: "合集", tint: .indigo)
+                    .padding(6)
             }
-            .aspectRatio(3/4, contentMode: .fill)
+            .bookCoverCardChrome(cornerRadius: AppRadius.cover)
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(group.name)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.primary)
                     .lineLimit(2)
+                    .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                 HStack(spacing: 4) {
                     Image(systemName: "rectangle.stack.fill")
                     Text("\(group.comicCount ?? 0) 项")
+                        .monospacedDigit()
                 }
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(.white.opacity(0.88))
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.secondary)
             }
-            .padding(8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.black.opacity(0.68))
-
-            Text("合集")
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
-                .background(Color.indigo.opacity(0.9))
-                .clipShape(RoundedRectangle(cornerRadius: 4))
-                .padding(6)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-        .aspectRatio(3/4, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay {
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(Color(uiColor: .separator).opacity(0.35), lineWidth: 0.5)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(group.name)
@@ -1185,87 +1176,90 @@ struct SeriesShelfCardView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            Group {
-                if let url = coverImageURL {
-                    AuthenticatedImage(url: url)
-                } else {
-                    Color(uiColor: .systemGray5)
-                        .overlay {
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack(alignment: .bottom) {
+                Color(uiColor: .secondarySystemFill)
+                    .aspectRatio(3 / 4, contentMode: .fit)
+                    .overlay {
+                        if let url = coverImageURL {
+                            AuthenticatedImage(url: url)
+                                .scaledToFill()
+                        } else {
                             Image(systemName: "books.vertical")
                                 .font(.title2)
                                 .foregroundStyle(.tertiary)
                         }
+                    }
+                    .clipped()
+
+                if comic.seriesProgress > 0 {
+                    VStack(spacing: 0) {
+                        LinearGradient(
+                            colors: [.clear, .black.opacity(0.32)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: 16)
+                    }
+                    .overlay(alignment: .bottom) {
+                        GeometryReader { geometry in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(.white.opacity(0.28))
+                                Capsule()
+                                    .fill(Color.accentColor)
+                                    .frame(
+                                        width: geometry.size.width
+                                            * CGFloat(min(max(comic.seriesProgress, 0), 100))
+                                            / 100
+                                    )
+                            }
+                        }
+                        .frame(height: 3)
+                        .padding(.horizontal, 6)
+                        .padding(.bottom, 6)
+                    }
                 }
             }
-            .aspectRatio(3/4, contentMode: .fill)
+            .overlay(alignment: .topLeading) {
+                CoverBadgePill(text: "目录", tint: .orange)
+                    .padding(6)
+            }
+            .overlay(alignment: .topTrailing) {
+                if comic.isFavorite {
+                    Image(systemName: "heart.fill")
+                        .font(.caption2)
+                        .foregroundStyle(.red)
+                        .padding(5)
+                        .background(.ultraThinMaterial, in: Circle())
+                        .padding(6)
+                }
+            }
+            .bookCoverCardChrome(cornerRadius: AppRadius.cover)
+            .bookCoverSource(id: "comic-\(comic.id)")
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(comic.title)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.primary)
                     .lineLimit(2)
+                    .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                 HStack(spacing: 4) {
                     Text("\(comic.seriesItemCount) 项")
+                        .monospacedDigit()
                     Spacer(minLength: 2)
                     if comic.seriesProgress > 0 {
                         Text("\(comic.seriesProgress)%")
                             .monospacedDigit()
                     }
                 }
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(.white.opacity(0.88))
-
-                GeometryReader { geometry in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(.white.opacity(0.2))
-                        Capsule()
-                            .fill(Color.accentColor)
-                            .frame(
-                                width: geometry.size.width
-                                    * CGFloat(min(max(comic.seriesProgress, 0), 100))
-                                    / 100
-                            )
-                    }
-                }
-                .frame(height: 3)
-                .opacity(comic.seriesProgress > 0 ? 1 : 0)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.secondary)
             }
-            .padding(8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.black.opacity(0.68))
-
-            Text("目录")
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
-                .background(Color.orange.opacity(0.9))
-                .clipShape(RoundedRectangle(cornerRadius: 4))
-                .padding(6)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-
-            if comic.isFavorite {
-                Image(systemName: "heart.fill")
-                    .font(.caption2)
-                    .foregroundStyle(.red)
-                    .padding(6)
-                    .background(.ultraThinMaterial, in: Circle())
-                    .padding(6)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-            }
-        }
-        .aspectRatio(3/4, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay {
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(Color(uiColor: .separator).opacity(0.35), lineWidth: 0.5)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(comic.title)
-        .bookCoverSource(id: "comic-\(comic.id)")
         .accessibilityValue("\(comic.seriesItemCount) 项，进度 \(comic.seriesProgress)%")
     }
 }
@@ -1591,6 +1585,7 @@ private struct HomeRecommendationsSection: View {
                 .buttonStyle(.plain)
                 .disabled(isShuffling)
                 .accessibilityLabel("换一批推荐")
+                .sensoryFeedback(.impact(flexibility: .soft), trigger: isShuffling)
             }
             .padding(.horizontal, 16)
 
@@ -1601,28 +1596,28 @@ private struct HomeRecommendationsSection: View {
                             value: ComicDetailRoute(preview: ComicDetailPreview(recommendation: item))
                         ) {
                             VStack(alignment: .leading, spacing: 6) {
-                                AuthenticatedImage(
-                                    serverURL: api.serverURL,
-                                    comicId: item.id,
-                                    thumbnail: true
-                                )
-                                .aspectRatio(3 / 4, contentMode: .fill)
-                                .frame(width: 110, height: 148)
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                                .overlay(alignment: .topLeading) {
-                                    Text(item.isNovel ? "小说" : "漫画")
-                                        .font(.system(size: 9, weight: .bold))
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, 2)
-                                        .background(item.isNovel ? Color.blue.opacity(0.88) : Color.green.opacity(0.88))
-                                        .clipShape(RoundedRectangle(cornerRadius: 4))
-                                        .padding(5)
+                                Color(uiColor: .secondarySystemFill)
+                                    .frame(width: 110, height: 148)
+                                    .overlay {
+                                        AuthenticatedImage(
+                                            serverURL: api.serverURL,
+                                            comicId: item.id,
+                                            thumbnail: true
+                                        )
+                                        .scaledToFill()
+                                    }
+                                    .clipped()
+                                    .overlay(alignment: .topLeading) {
+                                    if item.isNovel {
+                                        CoverBadgePill(text: "小说")
+                                            .padding(5)
+                                    }
                                 }
+                                .bookCoverCardChrome(cornerRadius: AppRadius.cover)
                                 .bookCoverSource(id: "comic-\(item.id)")
 
                                 Text(item.title)
-                                    .font(.caption.weight(.medium))
+                                    .font(.footnote.weight(.semibold))
                                     .foregroundStyle(.primary)
                                     .lineLimit(2)
                                     .multilineTextAlignment(.leading)

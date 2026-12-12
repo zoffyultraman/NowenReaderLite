@@ -130,9 +130,31 @@ struct ComicDetailView: View {
                         .buttonStyle(.bordered)
                     }
                 } else {
-                    ProgressView("正在加载详情…")
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 24)
+                    VStack(alignment: .leading, spacing: 14) {
+                        RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
+                            .fill(Color(uiColor: .tertiarySystemFill))
+                            .frame(height: 46)
+
+                        HStack(spacing: 12) {
+                            RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
+                                .fill(Color(uiColor: .tertiarySystemFill))
+                                .frame(height: 42)
+                            RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
+                                .fill(Color(uiColor: .tertiarySystemFill))
+                                .frame(height: 42)
+                        }
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("正在加载作品简介与详情信息，请稍候片刻。")
+                                .font(.subheadline)
+                            Text("支持查看多格式版本、阅读进度与相似作品推荐。")
+                                .font(.subheadline)
+                        }
+                        .padding(.top, 8)
+                    }
+                    .padding(.horizontal, 20)
+                    .redacted(reason: .placeholder)
+                    .allowsHitTesting(false)
                 }
             }
         }
@@ -321,22 +343,17 @@ struct ErrorStateView: View {
     let retry: () -> Void
 
     var body: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "wifi.slash")
-                .font(.system(size: 40))
-                .foregroundStyle(.tertiary)
+        ContentUnavailableView {
+            Label("加载失败", systemImage: "wifi.slash")
+        } description: {
             Text(message)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 40)
+        } actions: {
             Button(action: retry) {
                 Label("重试", systemImage: "arrow.clockwise")
-                    .font(.subheadline.weight(.medium))
             }
             .buttonStyle(.bordered)
         }
-        .padding(.top, 100)
+        .padding(.top, 60)
     }
 }
 
@@ -400,81 +417,112 @@ struct ComicCoverInfoSection: View {
     var formatBadge: String = ""
     @Environment(APIClient.self) private var api
 
+    private var compactFacts: [String] {
+        var facts: [String] = []
+        if let year {
+            facts.append(year.formatted(.number.grouping(.never)))
+        }
+        if pageCount > 0 {
+            facts.append("\(pageCount) \(isNovel ? "章" : "页")")
+        }
+        if let size = fileSize, size > 0 {
+            facts.append(formatFileSize(size))
+        }
+        if let language, !language.isEmpty {
+            facts.append(language)
+        }
+        return facts
+    }
+
     var body: some View {
-        HStack(alignment: .top, spacing: 16) {
+        ZStack(alignment: .top) {
+            // 氛围模糊封面底色（复用 ImageCache 内存，零额外网络请求）
             AuthenticatedImage(serverURL: api.serverURL, comicId: comicId, thumbnail: true)
-                .frame(width: 130, height: 190)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .shadow(color: .black.opacity(0.1), radius: 8, y: 4)
-                .bookCoverSource(id: "reader-\(comicId)")
-
-            VStack(alignment: .leading, spacing: 10) {
-                Text(title)
-                    .font(.title3.weight(.bold))
-                    .lineLimit(3)
-
-                if !formatBadge.isEmpty {
-                    Text(formatBadge)
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(Color.accentColor)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.accentColor.opacity(0.12))
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                .aspectRatio(contentMode: .fill)
+                .frame(height: 224)
+                .frame(maxWidth: .infinity)
+                .clipped()
+                .blur(radius: 38)
+                .opacity(0.22)
+                .mask {
+                    LinearGradient(
+                        colors: [.black, .black.opacity(0.6), .clear],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
                 }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
 
-                if let author, !author.isEmpty {
-                    Label(author, systemImage: "person")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
+            HStack(alignment: .top, spacing: 16) {
+                AuthenticatedImage(serverURL: api.serverURL, comicId: comicId, thumbnail: true)
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: 128, height: 186)
+                    .bookCoverCardChrome(cornerRadius: AppRadius.control)
+                    .bookCoverSource(id: "reader-\(comicId)")
 
-                if let publisher, !publisher.isEmpty {
-                    Label(publisher, systemImage: "building.2")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(title)
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(3)
+                        .multilineTextAlignment(.leading)
 
-                if let year {
-                    Label(year.formatted(.number.grouping(.never)), systemImage: "calendar")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
+                    if let author, !author.isEmpty {
+                        Label(author, systemImage: "person")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
 
-                if let language, !language.isEmpty {
-                    Label(language, systemImage: "globe")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
+                    if !formatBadge.isEmpty || !compactFacts.isEmpty {
+                        FlowLayout(spacing: 6) {
+                            if !formatBadge.isEmpty {
+                                Text(formatBadge)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(Color.accentColor)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+                            }
 
-                if pageCount > 0 {
-                    Label("\(pageCount) \(isNovel ? "章" : "页")", systemImage: "doc.text")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-
-                if let size = fileSize, size > 0 {
-                    Label(formatFileSize(size), systemImage: "internaldrive")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-
-                if let rating, rating > 0 {
-                    HStack(spacing: 2) {
-                        ForEach(1...5, id: \.self) { i in
-                            Image(systemName: i <= Int(rating) ? "star.fill" : "star")
-                                .font(.caption2)
-                                .foregroundStyle(.yellow)
+                            if !compactFacts.isEmpty {
+                                Text(compactFacts.joined(separator: " · "))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .padding(.vertical, 2)
+                            }
                         }
                     }
-                }
 
-                Spacer()
+                    if let publisher, !publisher.isEmpty {
+                        Label(publisher, systemImage: "building.2")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    if let rating, rating > 0 {
+                        HStack(spacing: 3) {
+                            ForEach(1...5, id: \.self) { i in
+                                Image(systemName: i <= Int(rating) ? "star.fill" : "star")
+                                    .font(.caption2)
+                                    .foregroundStyle(.yellow)
+                            }
+                            Text(String(format: "%.1f", rating))
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .padding(.leading, 2)
+                        }
+                    }
+
+                    Spacer(minLength: 0)
+                }
             }
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+            .padding(.bottom, 4)
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 16)
     }
 }
 
@@ -486,36 +534,8 @@ struct ComicActionButtonsSection: View {
     let viewModel: DetailViewModel
 
     var body: some View {
-        HStack(spacing: 12) {
-            // 收藏按钮
-            Button {
-                Task { await viewModel.toggleFavorite() }
-            } label: {
-                HStack(spacing: 6) {
-                    if viewModel.isUpdatingFavorite {
-                        ProgressView().controlSize(.small)
-                        Text("处理中")
-                    } else {
-                        Label(
-                            comic.isFavorite ? "已收藏" : "收藏",
-                            systemImage: comic.isFavorite ? "heart.fill" : "heart"
-                        )
-                    }
-                }
-                .font(.subheadline.weight(.medium))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
-                .background(comic.isFavorite ? Color.red.opacity(0.1) : Color(uiColor: .systemGray6))
-                .foregroundStyle(comic.isFavorite ? .red : .primary)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-            }
-            .disabled(viewModel.isPerformingAction)
-            .sensoryFeedback(.success, trigger: comic.isFavorite)
-
-            // 下载按钮
-            DownloadButton(comic: comic)
-
-            // 阅读按钮
+        VStack(spacing: 10) {
+            // 主操作：突出阅读入口
             NavigationLink {
                 comic.readerView(groupContext: groupContext)
                     .bookCoverDestination(id: "reader-\(comic.id)")
@@ -524,12 +544,46 @@ struct ComicActionButtonsSection: View {
                     comic.lastReadPage > 0 ? "继续阅读" : "开始阅读",
                     systemImage: "book.fill"
                 )
-                .font(.subheadline.weight(.medium))
+                .font(.headline)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
-                .background(Color.accentColor)
+                .frame(minHeight: 46)
+                .background(
+                    Color.accentColor,
+                    in: RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
+                )
                 .foregroundStyle(.white)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .shadow(color: Color.accentColor.opacity(0.24), radius: 6, y: 3)
+            }
+
+            // 次级操作：收藏 + 离线缓存
+            HStack(spacing: 10) {
+                Button {
+                    Task { await viewModel.toggleFavorite() }
+                } label: {
+                    HStack(spacing: 6) {
+                        if viewModel.isUpdatingFavorite {
+                            ProgressView().controlSize(.small)
+                            Text("处理中")
+                        } else {
+                            Label(
+                                comic.isFavorite ? "已收藏" : "收藏",
+                                systemImage: comic.isFavorite ? "heart.fill" : "heart"
+                            )
+                        }
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(
+                        comic.isFavorite ? Color.red.opacity(0.12) : Color(uiColor: .secondarySystemBackground),
+                        in: RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
+                    )
+                    .foregroundStyle(comic.isFavorite ? .red : .primary)
+                }
+                .disabled(viewModel.isPerformingAction)
+                .sensoryFeedback(.success, trigger: comic.isFavorite)
+
+                DownloadButton(comic: comic)
             }
         }
         .padding(.horizontal, 20)
@@ -555,9 +609,9 @@ struct DownloadButton: View {
                     .font(.subheadline.weight(.medium))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
-                    .background(Color.green.opacity(0.1))
+                    .background(Color.green.opacity(0.12))
                     .foregroundStyle(.green)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .clipShape(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous))
             }
             .disabled(true)
         } else if isDownloading || isPaused {
@@ -574,7 +628,7 @@ struct DownloadButton: View {
                             ProgressView()
                                 .controlSize(.small)
                             Text("\(Int((task?.progress ?? 0) * 100))%")
-                                .font(.subheadline.weight(.medium))
+                                .font(.subheadline.weight(.medium).monospacedDigit())
                         } else {
                             Label("继续", systemImage: "play.circle.fill")
                                 .font(.subheadline.weight(.medium))
@@ -582,9 +636,9 @@ struct DownloadButton: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
-                    .background(Color.orange.opacity(0.1))
+                    .background(Color.orange.opacity(0.12))
                     .foregroundStyle(.orange)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .clipShape(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous))
                 }
                 
                 Button {
@@ -593,9 +647,9 @@ struct DownloadButton: View {
                     Image(systemName: "xmark")
                         .font(.subheadline.weight(.bold))
                         .frame(width: 40, height: 40)
-                        .background(Color.red.opacity(0.1))
+                        .background(Color.red.opacity(0.12))
                         .foregroundStyle(.red)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .clipShape(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous))
                 }
             }
         } else if task?.state == .failed {
@@ -614,14 +668,14 @@ struct DownloadButton: View {
                             .font(.subheadline.weight(.medium))
                         if let t = task {
                             Text("\(t.completedPages)/\(t.totalPages)")
-                                .font(.caption.weight(.medium))
+                                .font(.caption.weight(.medium).monospacedDigit())
                         }
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
-                    .background(Color.red.opacity(0.1))
+                    .background(Color.red.opacity(0.12))
                     .foregroundStyle(.red)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .clipShape(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous))
                 }
                 
                 Button {
@@ -630,9 +684,9 @@ struct DownloadButton: View {
                     Image(systemName: "trash")
                         .font(.subheadline.weight(.bold))
                         .frame(width: 40, height: 40)
-                        .background(Color.gray.opacity(0.1))
+                        .background(Color(uiColor: .secondarySystemBackground))
                         .foregroundStyle(.secondary)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .clipShape(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous))
                 }
             }
         } else if downloadManager.storageLimitBytes > 0 && !downloadManager.isStorageUsageLoaded {
@@ -645,9 +699,9 @@ struct DownloadButton: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 10)
-                .background(Color(uiColor: .systemGray6))
+                .background(Color(uiColor: .secondarySystemBackground))
                 .foregroundStyle(.secondary)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .clipShape(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous))
             }
             .disabled(true)
         } else if downloadManager.wouldExceedLimit(
@@ -660,9 +714,9 @@ struct DownloadButton: View {
                     .font(.subheadline.weight(.medium))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
-                    .background(Color.orange.opacity(0.1))
+                    .background(Color.orange.opacity(0.12))
                     .foregroundStyle(.orange)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .clipShape(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous))
             }
             .disabled(true)
         } else {
@@ -679,10 +733,11 @@ struct DownloadButton: View {
                     .font(.subheadline.weight(.medium))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
-                    .background(Color(uiColor: .systemGray6))
+                    .background(Color(uiColor: .secondarySystemBackground))
                     .foregroundStyle(.primary)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .clipShape(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous))
             }
+            .sensoryFeedback(.impact(flexibility: .soft), trigger: hasActiveTask)
         }
     }
 }
@@ -935,8 +990,8 @@ struct ComicProgressSection: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Text("\(lastReadPage + 1)/\(pageCount)\(isNovel ? "章" : "页")")
-                        .font(.caption)
+                    Text("\(lastReadPage + 1)/\(pageCount)\(isNovel ? "章" : "页") · \(progress)%")
+                        .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
                 GeometryReader { geo in
@@ -945,15 +1000,10 @@ struct ComicProgressSection: View {
                             .fill(Color(uiColor: .systemGray5))
                         Capsule()
                             .fill(Color.accentColor)
-                            .frame(width: geo.size.width * CGFloat(progress) / 100)
-                        Text("\(progress)%")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .shadow(color: .black.opacity(0.3), radius: 1)
-                            .frame(width: geo.size.width, height: 14)
+                            .frame(width: geo.size.width * CGFloat(min(max(progress, 0), 100)) / 100)
                     }
                 }
-                .frame(height: 14)
+                .frame(height: 6)
             }
             .padding(.horizontal, 20)
         }
@@ -995,17 +1045,17 @@ struct ReadingStatusSection: View {
                         } label: {
                             HStack(spacing: 5) {
                                 Image(systemName: status.icon)
-                                    .font(.system(size: 11))
+                                    .font(.caption)
                                 Text(ReadingStatus.label(for: status.key))
                                     .font(.subheadline.weight(isSelected ? .semibold : .regular))
                             }
                             .foregroundStyle(isSelected ? .white : .primary)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 7)
-                            .background(isSelected ? Color.accentColor : Color(uiColor: .systemGray6))
+                            .background(isSelected ? Color.accentColor : Color(uiColor: .secondarySystemBackground))
                             .clipShape(Capsule())
                             .overlay {
-                                Capsule().stroke(isSelected ? Color.clear : Color(uiColor: .systemGray4), lineWidth: 0.5)
+                                Capsule().stroke(isSelected ? Color.clear : Color(uiColor: .separator).opacity(0.4), lineWidth: 0.5)
                             }
                             .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
@@ -1014,6 +1064,7 @@ struct ReadingStatusSection: View {
                 }
             }
             .scrollIndicators(.hidden)
+            .sensoryFeedback(.selection, trigger: currentStatus)
         }
         .padding(.horizontal, 20)
     }
@@ -1227,30 +1278,28 @@ struct ComicSimilarWorksSection: View {
                             value: ComicDetailRoute(preview: ComicDetailPreview(recommendation: item))
                         ) {
                             VStack(alignment: .leading, spacing: 6) {
-                                AuthenticatedImage(
-                                    serverURL: api.serverURL,
-                                    comicId: item.id,
-                                    thumbnail: true
-                                )
-                                .aspectRatio(3 / 4, contentMode: .fill)
-                                .frame(width: 108, height: 144)
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                                .overlay(alignment: .topLeading) {
+                                Color(uiColor: .secondarySystemFill)
+                                    .frame(width: 108, height: 144)
+                                    .overlay {
+                                        AuthenticatedImage(
+                                            serverURL: api.serverURL,
+                                            comicId: item.id,
+                                            thumbnail: true
+                                        )
+                                        .scaledToFill()
+                                    }
+                                    .clipped()
+                                    .overlay(alignment: .topLeading) {
                                     if item.isNovel {
-                                        Text("小说")
-                                            .font(.system(size: 9, weight: .bold))
-                                            .foregroundStyle(.white)
-                                            .padding(.horizontal, 5)
-                                            .padding(.vertical, 2)
-                                            .background(Color.blue.opacity(0.88))
-                                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                                        CoverBadgePill(text: "小说")
                                             .padding(5)
                                     }
                                 }
+                                .bookCoverCardChrome(cornerRadius: AppRadius.cover)
                                 .bookCoverSource(id: "comic-\(item.id)")
 
                                 Text(item.title)
-                                    .font(.caption.weight(.medium))
+                                    .font(.footnote.weight(.semibold))
                                     .foregroundStyle(.primary)
                                     .lineLimit(2)
                                     .multilineTextAlignment(.leading)

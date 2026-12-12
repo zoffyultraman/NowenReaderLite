@@ -63,104 +63,105 @@ struct ComicCardView: View {
         ReadingStatus.effectiveStatus(explicit: readingStatus, progress: progress)
     }
 
-    var body: some View {
-        ZStack(alignment: .bottom) {
-            AuthenticatedImage(serverURL: serverURL, comicId: id, thumbnail: true)
-                .aspectRatio(3/4, contentMode: .fill)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Spacer(minLength: 0)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(2)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                    HStack(spacing: 4) {
-                        if let status = displayStatus {
-                            Circle()
-                                .fill(ReadingStatus.color(for: status))
-                                .frame(width: 6, height: 6)
-                            Text(ReadingStatus.label(for: status))
-                        } else {
-                            Text("未读")
-                        }
-
-                        Spacer(minLength: 2)
-
-                        if progress > 0 {
-                            Text("\(progress)%")
-                                .monospacedDigit()
-                        }
-                    }
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.88))
-
-                    GeometryReader { geometry in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(.white.opacity(0.2))
-                            Capsule()
-                                .fill(Color.accentColor)
-                                .frame(
-                                    width: geometry.size.width
-                                        * CGFloat(min(max(progress, 0), 100))
-                                        / 100
-                                )
-                        }
-                    }
-                    .frame(height: 3)
-                    .opacity(progress > 0 ? 1 : 0)
-                }
-                .padding(8)
-                .background(.black.opacity(0.68))
-            }
-
-            HStack(spacing: 4) {
-                Text(isNovel ? "小说" : "漫画")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                    .background(isNovel ? Color.blue.opacity(0.9) : Color.green.opacity(0.9))
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
-
-                if !formatBadge.isEmpty {
-                    Text(formatBadge)
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 3)
-                        .background(.black.opacity(0.72))
-                        .clipShape(RoundedRectangle(cornerRadius: 4))
-                        .lineLimit(1)
-                }
-            }
-            .padding(.top, 6)
-            .padding(.leading, 6)
-            .padding(.trailing, isFavorite ? 32 : 6)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-
-            if isFavorite {
-                Image(systemName: "heart.fill")
-                    .font(.caption2)
-                    .foregroundStyle(.red)
-                    .padding(6)
-                    .background(.ultraThinMaterial, in: Circle())
-                    .padding(6)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-            }
+    private var cornerBadgeText: String? {
+        let trimmedFormat = formatBadge.trimmingCharacters(in: .whitespacesAndNewlines)
+        if isNovel {
+            return trimmedFormat.isEmpty ? "小说" : "小说 · \(trimmedFormat)"
         }
-        .aspectRatio(3/4, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay {
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(Color(uiColor: .separator).opacity(0.35), lineWidth: 0.5)
+        return trimmedFormat.isEmpty ? nil : trimmedFormat
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack(alignment: .bottom) {
+                Color(uiColor: .secondarySystemFill)
+                    .aspectRatio(3 / 4, contentMode: .fit)
+                    .overlay {
+                        AuthenticatedImage(serverURL: serverURL, comicId: id, thumbnail: true)
+                            .scaledToFill()
+                    }
+                    .clipped()
+
+                if progress > 0 {
+                    VStack(spacing: 0) {
+                        LinearGradient(
+                            colors: [.clear, .black.opacity(0.32)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: 16)
+                    }
+                    .overlay(alignment: .bottom) {
+                        GeometryReader { geometry in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(.white.opacity(0.28))
+                                Capsule()
+                                    .fill(Color.accentColor)
+                                    .frame(
+                                        width: geometry.size.width
+                                            * CGFloat(min(max(progress, 0), 100))
+                                            / 100
+                                    )
+                            }
+                        }
+                        .frame(height: 3)
+                        .padding(.horizontal, 6)
+                        .padding(.bottom, 6)
+                    }
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if let badge = cornerBadgeText {
+                    CoverBadgePill(text: badge)
+                        .padding(.top, 6)
+                        .padding(.leading, 6)
+                        .padding(.trailing, isFavorite ? 34 : 6)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if isFavorite {
+                    Image(systemName: "heart.fill")
+                        .font(.caption2)
+                        .foregroundStyle(.red)
+                        .padding(5)
+                        .background(.ultraThinMaterial, in: Circle())
+                        .padding(6)
+                }
+            }
+            .bookCoverCardChrome(cornerRadius: AppRadius.cover)
+            .bookCoverSource(id: "comic-\(id)")
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                HStack(spacing: 4) {
+                    if let status = displayStatus {
+                        Circle()
+                            .fill(ReadingStatus.color(for: status))
+                            .frame(width: 6, height: 6)
+                        Text(ReadingStatus.label(for: status))
+                    } else {
+                        Text("未读")
+                    }
+
+                    Spacer(minLength: 2)
+
+                    if progress > 0 {
+                        Text("\(progress)%")
+                            .monospacedDigit()
+                    }
+                }
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.secondary)
+            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
-        .bookCoverSource(id: "comic-\(id)")
         .accessibilityValue(
             ReadingStatus.progressLabel(progress: progress, status: readingStatus)
         )
@@ -187,7 +188,7 @@ struct ComicListRowView: View {
             AuthenticatedImage(serverURL: serverURL, comicId: id, thumbnail: true)
                 .aspectRatio(contentMode: .fill)
                 .frame(width: 56, height: 75)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .bookCoverCardChrome(cornerRadius: AppRadius.smallCover)
                 .bookCoverSource(id: "comic-\(id)")
 
             VStack(alignment: .leading, spacing: 4) {
@@ -199,12 +200,11 @@ struct ComicListRowView: View {
 
                     if !formatBadge.isEmpty {
                         Text(formatBadge)
-                            .font(.system(size: 9, weight: .bold))
+                            .font(.caption2.weight(.semibold))
                             .foregroundStyle(Color.accentColor)
                             .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.accentColor.opacity(0.12))
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                            .padding(.vertical, 1.5)
+                            .background(Color.accentColor.opacity(0.12), in: Capsule())
                             .fixedSize()
                     }
                 }
@@ -217,10 +217,10 @@ struct ComicListRowView: View {
                 }
 
                 if let rating, rating > 0 {
-                    HStack(spacing: 1) {
+                    HStack(spacing: 2) {
                         ForEach(1...5, id: \.self) { i in
                             Image(systemName: i <= Int(rating) ? "star.fill" : "star")
-                                .font(.system(size: 9))
+                                .font(.caption2)
                                 .foregroundStyle(.yellow)
                         }
                     }
@@ -231,7 +231,7 @@ struct ComicListRowView: View {
                     progress: progress
                 ) {
                     Text(ReadingStatus.label(for: status))
-                        .font(.system(size: 10, weight: .medium))
+                        .font(.caption2.weight(.medium))
                         .foregroundStyle(ReadingStatus.color(for: status))
                 }
 

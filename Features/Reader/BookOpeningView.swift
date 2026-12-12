@@ -13,6 +13,7 @@ struct ReaderChrome<Header: View, Footer: View>: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 6)
                 .background(.bar)
+                .offset(y: (!isPresented && !reduceMotion) ? -10 : 0)
 
             Spacer(minLength: 0)
 
@@ -20,11 +21,12 @@ struct ReaderChrome<Header: View, Footer: View>: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
                 .background(.bar)
+                .offset(y: (!isPresented && !reduceMotion) ? 10 : 0)
         }
         .opacity(isPresented ? 1 : 0)
         .allowsHitTesting(isPresented)
         .accessibilityHidden(!isPresented)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isPresented)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: isPresented)
     }
 }
 
